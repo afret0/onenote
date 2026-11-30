@@ -1132,6 +1132,7 @@ class MarkdownBuilder implements md.NodeVisitor {
         textAlign: widget.textAlign,
         strutStyle: widget.strutStyle,
         textScaler: widget.textScaler,
+        scrollPhysics: widget.scrollPhysics,
         onSelectionChanged: widget.onSelectionChanged,
         onTap: widget.onTap,
         contextMenuBuilder: widget.contextMenuBuilder,
@@ -1427,6 +1428,7 @@ class MarkdownBuilder implements md.NodeVisitor {
         textScaler: styleSheet.textScaler,
         textAlign: textAlign ?? TextAlign.start,
         strutStyle: strutStyle,
+        scrollPhysics: const NeverScrollableScrollPhysics(),
         onSelectionChanged: onSelectionChanged != null
             ? (TextSelection selection, SelectionChangedCause? cause) =>
                 onSelectionChanged!(text.toPlainText(), selection, cause)
