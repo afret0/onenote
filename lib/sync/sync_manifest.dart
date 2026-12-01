@@ -8,6 +8,37 @@ String contentFileOf(String noteId) => 'notes/$noteId.md';
 
 String assetFileOf(String sha) => 'assets/$sha';
 
+class RemoteSearchSelection {
+  RemoteSearchSelection({
+    required this.notebookId,
+    required this.excludedNotes,
+    required this.updateAt,
+  });
+
+  factory RemoteSearchSelection.fromJson(Map<String, dynamic> json) =>
+      RemoteSearchSelection(
+        notebookId: json['notebookId'] as String,
+        excludedNotes: {
+          for (final item in (json['excludedNotes'] as List? ?? []))
+            item as String,
+        },
+        updateAt: _asInt(json['updateAt'] ?? 0),
+      );
+
+  final String notebookId;
+  final Set<String> excludedNotes;
+  final int updateAt;
+
+  Map<String, dynamic> toJson() {
+    final ids = excludedNotes.toList()..sort();
+    return {
+      'notebookId': notebookId,
+      'excludedNotes': ids,
+      'updateAt': updateAt,
+    };
+  }
+}
+
 class RemoteNotebook {
   RemoteNotebook({
     required this.id,
@@ -149,11 +180,15 @@ class SyncManifest {
     Map<String, RemoteTombstone>? tombstones,
     this.appLock,
     this.privacy,
+    this.searchScope,
+    this.searchScopeUpdateAt = 0,
+    Map<String, RemoteSearchSelection>? searchNoteExclusions,
   })  : notebooks = notebooks ?? {},
         notes = notes ?? {},
         assets = assets ?? {},
         assetNames = assetNames ?? {},
-        tombstones = tombstones ?? {};
+        tombstones = tombstones ?? {},
+        searchNoteExclusions = searchNoteExclusions ?? {};
 
   factory SyncManifest.decode(String raw) {
     final json = jsonDecode(raw) as Map<String, dynamic>;
@@ -183,6 +218,17 @@ class SyncManifest {
           (item as Map<String, dynamic>)['id'] as String:
               RemoteTombstone.fromJson(item),
       },
+      searchScope: json['searchScope'] == null
+          ? null
+          : {
+              for (final item in (json['searchScope'] as List)) item as String,
+            },
+      searchScopeUpdateAt: _asInt(json['searchScopeUpdateAt'] ?? 0),
+      searchNoteExclusions: {
+        for (final item in (json['searchNoteExclusions'] as List? ?? []))
+          (item as Map<String, dynamic>)['notebookId'] as String:
+              RemoteSearchSelection.fromJson(item),
+      },
       appLock: json['appLock'] == null
           ? null
           : PasswordLock.fromJson(json['appLock'] as Map<String, dynamic>)
@@ -203,6 +249,9 @@ class SyncManifest {
   final Map<String, RemoteTombstone> tombstones;
   final Map<String, dynamic>? appLock;
   final Map<String, dynamic>? privacy;
+  final Set<String>? searchScope;
+  final int searchScopeUpdateAt;
+  final Map<String, RemoteSearchSelection> searchNoteExclusions;
 
   bool get isEmpty =>
       notebooks.isEmpty &&
@@ -210,7 +259,9 @@ class SyncManifest {
       assets.isEmpty &&
       tombstones.isEmpty &&
       appLock == null &&
-      privacy == null;
+      privacy == null &&
+      searchScope == null &&
+      searchNoteExclusions.isEmpty;
 
   String encode() {
     final notebookList = notebooks.values.toList()
@@ -221,6 +272,9 @@ class SyncManifest {
     final tombstoneList = tombstones.values.toList()
       ..sort((a, b) => a.id.compareTo(b.id));
     final nameKeys = assetNames.keys.toList()..sort();
+    final scopeList = searchScope?.toList()?..sort();
+    final selectionList = searchNoteExclusions.values.toList()
+      ..sort((a, b) => a.notebookId.compareTo(b.notebookId));
     return jsonEncode({
       'version': version,
       'updatedAt': updatedAt,
@@ -231,6 +285,12 @@ class SyncManifest {
       'tombstones': [for (final t in tombstoneList) t.toJson()],
       if (appLock != null) 'appLock': appLock,
       if (privacy != null) 'privacy': privacy,
+      if (searchScope != null) 'searchScope': scopeList,
+      if (searchScope != null) 'searchScopeUpdateAt': searchScopeUpdateAt,
+      if (selectionList.isNotEmpty)
+        'searchNoteExclusions': [
+          for (final s in selectionList) s.toJson(),
+        ],
     });
   }
 }

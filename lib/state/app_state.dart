@@ -205,27 +205,6 @@ class AppState extends ChangeNotifier {
         fontScaleDefault, fontScaleMin, fontScaleMax);
     noteFontSize = _loadedDouble(await db.getSetting(AppDb.noteFontSizeKey),
         noteFontSizeDefault, noteFontSizeMin, noteFontSizeMax);
-    final saved = await db.getSetting(AppDb.searchScopeKey);
-    if (saved != null && saved.isNotEmpty) {
-      searchScope = saved
-          .split(',')
-          .where((id) => notebooks.any((n) => n.id == id))
-          .toSet();
-    }
-    for (final entry in (await db.allSettings()).entries) {
-      if (!entry.key.startsWith(AppDb.searchExcludeNotesPrefix)) {
-        continue;
-      }
-      final notebookId =
-          entry.key.substring(AppDb.searchExcludeNotesPrefix.length);
-      if (!notebooks.any((n) => n.id == notebookId)) {
-        continue;
-      }
-      final ids = entry.value.split(',').where((id) => id.isNotEmpty).toSet();
-      if (ids.isNotEmpty) {
-        searchNoteExclusions[notebookId] = ids;
-      }
-    }
     final savedStartup = await db.getSetting(AppDb.narrowStartupKey);
     if (savedStartup == narrowStartupNote ||
         savedStartup == narrowStartupList) {
@@ -357,6 +336,7 @@ class AppState extends ChangeNotifier {
   Future<void> refresh() async {
     notebooks = await db.listNotebooks();
     _noteIndex = {for (final n in await db.listAllNotes()) n.id: n};
+    await _loadSearchSelection();
     if (scope.kind == NoteScopeKind.notebook &&
         !notebooks.any((n) => n.id == scope.notebookId)) {
       developer.log('hit, 当前笔记本已不存在回到全部, notebookId: ${scope.notebookId}');
@@ -892,9 +872,9 @@ class AppState extends ChangeNotifier {
     await db.deleteNotebook(id);
     lastOpenNote.remove(id);
     await db.clearLastOpenNote(id);
-    if (searchNoteExclusions.containsKey(id)) {
-      await _writeNoteExclusions(id, <String>{});
-    }
+    searchNoteExclusions.remove(id);
+    await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
+    await db.deleteSetting('${AppDb.searchExcludeUpdateAtPrefix}$id');
     await refresh();
     await _persistView();
     _pushAfterWrite('deleteNotebook');
@@ -1130,6 +1110,24 @@ class AppState extends ChangeNotifier {
     await store.purgeUnreferenced(await db.allAttachmentRefs());
   }
 
+  Future<void> _loadSearchSelection() async {
+    final live = notebooks.map((n) => n.id).toSet();
+    final settings = await db.allSettings();
+    final rawScope = settings[AppDb.searchScopeKey];
+    searchScope = (rawScope == null || rawScope.isEmpty)
+        ? <String>{}
+        : rawScope.split(',').where(live.contains).toSet();
+    final exclusions = <String, Set<String>>{};
+    for (final entry in settings.entries) {
+      if (!entry.key.startsWith(AppDb.searchExcludeNotesPrefix)) continue;
+      final notebookId =
+          entry.key.substring(AppDb.searchExcludeNotesPrefix.length);
+      if (!live.contains(notebookId) || entry.value.isEmpty) continue;
+      exclusions[notebookId] = entry.value.split(',').toSet();
+    }
+    searchNoteExclusions = exclusions;
+  }
+
   Set<String> get effectiveSearchScope => searchScope.isEmpty
       ? notebooks.map((n) => n.id).toSet()
       : {...searchScope};
@@ -1145,6 +1143,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> setNoteExcludedFromSearch(
       String notebookId, String noteId, bool excluded) async {
+    await _pullBeforeWrite('setNoteExcludedFromSearch');
     final current = {
       ...(searchNoteExclusions[notebookId] ?? const <String>{})
     };
@@ -1162,20 +1161,24 @@ class AppState extends ChangeNotifier {
       if (liveIds.isNotEmpty && liveIds.every(current.contains)) {
         developer.log(
             'hit, 笔记本内笔记全部排除, 笔记本退出搜索范围, notebookId: $notebookId, liveCount: ${liveIds.length}');
-        await setSearchScope(effectiveSearchScope..remove(notebookId));
+        await _applySearchScope(effectiveSearchScope..remove(notebookId));
+        _pushAfterWrite('setNoteExcludedFromSearch');
         return;
       }
     }
     notifyListeners();
+    _pushAfterWrite('setNoteExcludedFromSearch');
   }
 
   Future<void> clearNotebookSearchExclusions(String notebookId) async {
     if (!searchNoteExclusions.containsKey(notebookId)) {
       return;
     }
+    await _pullBeforeWrite('clearNotebookSearchExclusions');
     await _writeNoteExclusions(notebookId, <String>{});
     developer.log('done, 笔记本搜索排除已清空, notebookId: $notebookId');
     notifyListeners();
+    _pushAfterWrite('clearNotebookSearchExclusions');
   }
 
   Future<void> _writeNoteExclusions(String notebookId, Set<String> ids) async {
@@ -1187,6 +1190,8 @@ class AppState extends ChangeNotifier {
       searchNoteExclusions[notebookId] = ids;
       await db.setSetting(key, ids.join(','));
     }
+    await db.setSetting(
+        '${AppDb.searchExcludeUpdateAtPrefix}$notebookId', '${db.clock()}');
   }
 
   Future<void> _pruneSearchExclusions(Set<String> removedNoteIds) async {
@@ -1199,6 +1204,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setSearchScope(Set<String> ids) async {
+    await _pullBeforeWrite('setSearchScope');
+    await _applySearchScope(ids);
+    _pushAfterWrite('setSearchScope');
+  }
+
+  Future<void> _applySearchScope(Set<String> ids) async {
     final allIds = notebooks.map((n) => n.id).toSet();
     final coversAll = ids.isNotEmpty && allIds.every(ids.contains);
     searchScope = coversAll ? <String>{} : ids;
@@ -1206,6 +1217,7 @@ class AppState extends ChangeNotifier {
       developer.log('hit, 勾选覆盖全部笔记本, 归一为搜索全部, count: ${ids.length}');
     }
     await db.setSetting(AppDb.searchScopeKey, searchScope.join(','));
+    await db.setSetting(AppDb.searchScopeUpdateAtKey, '${db.clock()}');
     notifyListeners();
   }
 

@@ -801,6 +801,191 @@ class SyncEngine extends ChangeNotifier {
             ? null
             : PrivacySpaceRef.fromJson(remote.privacy!));
     await _adoptLockMarkers(mergedApp, mergedPrivacy);
+    await _mergeSearchSelection(remote);
+  }
+
+  Future<_SearchSelectionMerge> _mergeSearchSelection(
+      SyncManifest remote) async {
+    final settings = await db.allSettings();
+    final liveNotebooks = {
+      for (final notebook in await db.listNotebooks()) notebook.id,
+      ...remote.notebooks.keys,
+    };
+    final deadNotes = <String>{};
+    for (final tomb in await db.listTombstones()) {
+      if (tomb.kind == AppDb.syncKindNotebook) {
+        liveNotebooks.remove(tomb.id);
+      }
+      if (tomb.kind == AppDb.syncKindNote) {
+        deadNotes.add(tomb.id);
+      }
+    }
+    remote.tombstones.forEach((id, tomb) {
+      if (tomb.kind == AppDb.syncKindNotebook) {
+        liveNotebooks.remove(id);
+      }
+      if (tomb.kind == AppDb.syncKindNote) {
+        deadNotes.add(id);
+      }
+    });
+
+    Set<String>? localScope;
+    var localScopeTs = 0;
+    final rawScope = settings[AppDb.searchScopeKey];
+    if (rawScope != null) {
+      localScope = rawScope.split(',').where((id) => id.isNotEmpty).toSet();
+      final rawTs = settings[AppDb.searchScopeUpdateAtKey];
+      if (rawTs == null) {
+        localScopeTs = db.clock();
+        await db.setSetting(AppDb.searchScopeUpdateAtKey, '$localScopeTs');
+        developer
+            .log('done, 本地搜索范围首次同步补时间戳, updateAt: $localScopeTs');
+      } else {
+        localScopeTs = int.tryParse(rawTs) ?? 0;
+      }
+    }
+    Set<String>? mergedScope;
+    var mergedScopeTs = 0;
+    if (remote.searchScope != null &&
+        (localScope == null ||
+            remote.searchScopeUpdateAt > localScopeTs)) {
+      mergedScope = remote.searchScope;
+      mergedScopeTs = remote.searchScopeUpdateAt;
+      final desired = mergedScope!.join(',');
+      if (desired != rawScope) {
+        await db.setSetting(AppDb.searchScopeKey, desired);
+        _stats.changedLocal = true;
+        developer.log(
+            'done, 搜索范围已随远端更新, count: ${mergedScope.length}, updateAt: $mergedScopeTs');
+      }
+      if (settings[AppDb.searchScopeUpdateAtKey] != '$mergedScopeTs') {
+        await db.setSetting(AppDb.searchScopeUpdateAtKey, '$mergedScopeTs');
+      }
+    } else if (localScope != null) {
+      mergedScope = localScope;
+      mergedScopeTs = localScopeTs;
+    }
+
+    final localExclusions = <String, Set<String>>{};
+    final localExclusionTs = <String, int>{};
+    settings.forEach((key, value) {
+      if (key.startsWith(AppDb.searchExcludeNotesPrefix)) {
+        final id = key.substring(AppDb.searchExcludeNotesPrefix.length);
+        final ids = value.split(',').where((e) => e.isNotEmpty).toSet();
+        if (ids.isNotEmpty) {
+          localExclusions[id] = ids;
+        }
+      } else if (key.startsWith(AppDb.searchExcludeUpdateAtPrefix)) {
+        final id = key.substring(AppDb.searchExcludeUpdateAtPrefix.length);
+        localExclusionTs[id] = int.tryParse(value) ?? 0;
+      }
+    });
+    final selectionIds = {
+      ...localExclusions.keys,
+      ...localExclusionTs.keys,
+      ...remote.searchNoteExclusions.keys,
+    };
+    final mergedSelections = <String, RemoteSearchSelection>{};
+    for (final id in selectionIds) {
+      _ensureAlive();
+      final localIds = localExclusions[id];
+      var localTs = localExclusionTs[id];
+      final remoteEntry = remote.searchNoteExclusions[id];
+      if (!liveNotebooks.contains(id)) {
+        if (localIds != null || localTs != null) {
+          await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
+          await db.deleteSetting('${AppDb.searchExcludeUpdateAtPrefix}$id');
+          _stats.changedLocal = true;
+          developer.log('done, 笔记本已删除清理本地搜索排除记录, notebookId: $id');
+        }
+        continue;
+      }
+      if (localIds != null && localTs == null) {
+        localTs = db.clock();
+        await db.setSetting(
+            '${AppDb.searchExcludeUpdateAtPrefix}$id', '$localTs');
+        developer.log(
+            'done, 本地搜索排除首次同步补时间戳, notebookId: $id, updateAt: $localTs');
+      }
+      final localHas = localIds != null || localTs != null;
+      final remoteWins = remoteEntry != null &&
+          (!localHas || remoteEntry.updateAt > (localTs ?? 0));
+      RemoteSearchSelection winner;
+      if (remoteWins) {
+        winner = remoteEntry;
+      } else {
+        if (!localHas) {
+          continue;
+        }
+        winner = RemoteSearchSelection(
+            notebookId: id,
+            excludedNotes: localIds ?? const {},
+            updateAt: localTs ?? 0);
+      }
+      final pruned = winner.excludedNotes.difference(deadNotes);
+      if (pruned.length != winner.excludedNotes.length) {
+        developer.log(
+            'done, 搜索排除清理已删笔记, notebookId: $id, removed: ${winner.excludedNotes.length - pruned.length}');
+        winner = RemoteSearchSelection(
+            notebookId: id,
+            excludedNotes: pruned,
+            updateAt: winner.updateAt);
+      }
+      final desired = winner.excludedNotes.isEmpty
+          ? null
+          : (winner.excludedNotes.toList()..sort()).join(',');
+      final current =
+          localIds == null ? null : (localIds.toList()..sort()).join(',');
+      if (desired != current) {
+        if (desired == null) {
+          await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
+        } else {
+          await db.setSetting('${AppDb.searchExcludeNotesPrefix}$id', desired);
+        }
+        _stats.changedLocal = true;
+        developer.log(
+            'done, 搜索排除已对齐合并结果, notebookId: $id, excludedCount: ${winner.excludedNotes.length}, updateAt: ${winner.updateAt}, remoteWins: $remoteWins');
+      }
+      if (localTs != winner.updateAt) {
+        await db.setSetting(
+            '${AppDb.searchExcludeUpdateAtPrefix}$id', '${winner.updateAt}');
+      }
+      mergedSelections[id] = winner;
+    }
+    return _SearchSelectionMerge(
+        mergedScope?.where(liveNotebooks.contains).toSet(),
+        mergedScopeTs,
+        mergedSelections);
+  }
+
+  Future<void> _rebuildSearchSelection(SyncManifest remote) async {
+    final settings = await db.allSettings();
+    for (final key in settings.keys) {
+      if (key == AppDb.searchScopeKey ||
+          key == AppDb.searchScopeUpdateAtKey ||
+          key.startsWith(AppDb.searchExcludeNotesPrefix) ||
+          key.startsWith(AppDb.searchExcludeUpdateAtPrefix)) {
+        await db.deleteSetting(key);
+      }
+    }
+    if (remote.searchScope != null) {
+      await db.setSetting(
+          AppDb.searchScopeKey, remote.searchScope!.join(','));
+      await db.setSetting(
+          AppDb.searchScopeUpdateAtKey, '${remote.searchScopeUpdateAt}');
+    }
+    for (final entry in remote.searchNoteExclusions.values) {
+      if (entry.excludedNotes.isNotEmpty) {
+        await db.setSetting(
+            '${AppDb.searchExcludeNotesPrefix}${entry.notebookId}',
+            (entry.excludedNotes.toList()..sort()).join(','));
+      }
+      await db.setSetting(
+          '${AppDb.searchExcludeUpdateAtPrefix}${entry.notebookId}',
+          '${entry.updateAt}');
+    }
+    developer.log(
+        'done, 搜索选择已按远端重建, scopeCount: ${remote.searchScope?.length ?? 0}, exclusionNotebooks: ${remote.searchNoteExclusions.length}');
   }
 
   Future<String> _readContent(RemoteStore store, String noteId) async {
@@ -870,6 +1055,7 @@ class SyncEngine extends ChangeNotifier {
             ? null
             : PrivacySpaceRef.fromJson(remote.privacy!));
     await _adoptLockMarkers(mergedApp, mergedPrivacy);
+    final selection = await _mergeSearchSelection(remote);
     final merged = SyncManifest(
       updatedAt: remote.updatedAt,
       notebooks: {...remote.notebooks},
@@ -879,6 +1065,9 @@ class SyncEngine extends ChangeNotifier {
       tombstones: {...remote.tombstones},
       appLock: mergedApp?.toJson(),
       privacy: mergedPrivacy?.toJson(),
+      searchScope: selection.scope,
+      searchScopeUpdateAt: selection.scopeUpdateAt,
+      searchNoteExclusions: selection.selections,
     );
     final referencedAssets = <String>{};
 
@@ -1101,6 +1290,7 @@ class SyncEngine extends ChangeNotifier {
           remote.privacy == null
               ? null
               : PrivacySpaceRef.fromJson(remote.privacy!));
+      await _rebuildSearchSelection(remote);
       await db.setSetting(AppDb.syncManifestCacheKey, raw);
       await db.setSetting(AppDb.syncManifestEtagKey, read.object!.etag ?? '');
       lastSyncAt = db.clock();
@@ -1143,6 +1333,14 @@ class _CycleStats {
   int downloadedNotes = 0;
   int uploadedAssets = 0;
   int downloadedAssets = 0;
+}
+
+class _SearchSelectionMerge {
+  _SearchSelectionMerge(this.scope, this.scopeUpdateAt, this.selections);
+
+  final Set<String>? scope;
+  final int scopeUpdateAt;
+  final Map<String, RemoteSearchSelection> selections;
 }
 
 class _PushResult {

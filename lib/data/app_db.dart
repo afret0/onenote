@@ -179,6 +179,8 @@ class AppDb extends _$AppDb {
   static const lastViewNoteKey = 'lastViewNote';
   static const narrowStartupKey = 'narrowStartup';
   static const searchExcludeNotesPrefix = 'searchExcludeNotes:';
+  static const searchScopeUpdateAtKey = 'searchScopeUpdateAt';
+  static const searchExcludeUpdateAtPrefix = 'searchExcludeUpdateAt:';
   static const bgThemeKey = 'bgTheme';
   static const bgScopeKey = 'bgScope';
   static const bgShapesKey = 'bgShapes';
