@@ -9,7 +9,18 @@ class SyntheticPaste {
 
   static void install() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'paste' && call.method != 'selectAll') {
+      final intent = switch (call.method) {
+        'paste' => const PasteTextIntent(SelectionChangedCause.keyboard),
+        'selectAll' =>
+          const SelectAllTextIntent(SelectionChangedCause.keyboard),
+        'copy' => CopySelectionTextIntent.copy,
+        'cut' =>
+          const CopySelectionTextIntent.cut(SelectionChangedCause.keyboard),
+        'undo' => const UndoTextIntent(SelectionChangedCause.keyboard),
+        'redo' => const RedoTextIntent(SelectionChangedCause.keyboard),
+        _ => null,
+      };
+      if (intent == null) {
         return;
       }
       final context =
@@ -20,13 +31,7 @@ class SyntheticPaste {
       }
       developer.log(
           'hit, 合成按键派发意图, method: ${call.method}, focus: ${context.widget.runtimeType}');
-      if (call.method == 'paste') {
-        Actions.maybeInvoke(
-            context, const PasteTextIntent(SelectionChangedCause.keyboard));
-        return;
-      }
-      Actions.maybeInvoke(
-          context, const SelectAllTextIntent(SelectionChangedCause.keyboard));
+      Actions.maybeInvoke(context, intent);
     });
   }
 }

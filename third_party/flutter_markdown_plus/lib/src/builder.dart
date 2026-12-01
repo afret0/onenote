@@ -117,10 +117,27 @@ abstract class MarkdownBuilderDelegate {
 /// Carries [href] (and an optional attachment [refOrdinal]) so the host app can
 /// implement modifier-click / right-click gestures without attaching a gesture
 /// recognizer (which would steal taps from selection and force a click cursor).
+class MarkdownLinkCursor extends ChangeNotifier {
+  MarkdownLinkCursor([this._value]);
+
+  MouseCursor? _value;
+
+  MouseCursor? get value => _value;
+
+  set value(MouseCursor? next) {
+    if (next == _value) {
+      return;
+    }
+    _value = next;
+    notifyListeners();
+  }
+}
+
 class MarkdownLinkSpan extends TextSpan {
   const MarkdownLinkSpan({
     this.href,
     this.refOrdinal = -1,
+    this.cursorRef,
     super.text,
     super.children,
     super.style,
@@ -131,6 +148,12 @@ class MarkdownLinkSpan extends TextSpan {
 
   final String? href;
   final int refOrdinal;
+  final MarkdownLinkCursor? cursorRef;
+
+  @override
+  MouseCursor get cursor => cursorRef != null
+      ? (cursorRef!.value ?? MouseCursor.defer)
+      : mouseCursor;
 
   MarkdownLinkSpan rebuild({
     String? text,
@@ -143,6 +166,7 @@ class MarkdownLinkSpan extends TextSpan {
       MarkdownLinkSpan(
         href: href,
         refOrdinal: refOrdinal,
+        cursorRef: cursorRef,
         text: children != null ? null : (text ?? this.text),
         children: children ?? this.children,
         style: style ?? this.style,
@@ -216,6 +240,7 @@ class MarkdownBuilder implements md.NodeVisitor {
     this.tocController,
     this.linkRefOrdinal,
     this.linkMouseCursor,
+    this.linkCursorRef,
     this.gutter = 0,
   });
 
@@ -227,6 +252,8 @@ class MarkdownBuilder implements md.NodeVisitor {
 
   /// Cursor applied to link spans; null keeps the plain selectable-text cursor.
   final MouseCursor? linkMouseCursor;
+
+  final MarkdownLinkCursor? linkCursorRef;
 
   /// Horizontal inset moved from an ancestor padding into each root block so
   /// clicks in the margin still start text selection.
@@ -511,6 +538,7 @@ class MarkdownBuilder implements md.NodeVisitor {
             ? MarkdownLinkSpan(
                 href: _linkHrefs.last,
                 refOrdinal: _linkOrdinals.last,
+                cursorRef: linkCursorRef,
                 style: _inlines.last.style,
                 mouseCursor: linkMouseCursor,
                 text: trimText(text.text),

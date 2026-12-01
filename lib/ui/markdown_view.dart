@@ -68,7 +68,7 @@ class _MarkdownViewState extends State<MarkdownView> {
   final GlobalKey _bodyKey = GlobalKey();
   int _pointerButtons = 0;
   bool _suppressContextMenu = false;
-  bool _openModifier = false;
+  final MarkdownLinkCursor _linkCursor = MarkdownLinkCursor();
 
   @override
   void initState() {
@@ -79,6 +79,7 @@ class _MarkdownViewState extends State<MarkdownView> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_syncOpenModifier);
+    _linkCursor.dispose();
     super.dispose();
   }
 
@@ -89,9 +90,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     final pressed = mac
         ? HardwareKeyboard.instance.isMetaPressed
         : HardwareKeyboard.instance.isControlPressed;
-    if (pressed != _openModifier) {
-      setState(() => _openModifier = pressed);
-    }
+    _linkCursor.value = pressed ? SystemMouseCursors.click : null;
     return false;
   }
 
@@ -191,8 +190,7 @@ class _MarkdownViewState extends State<MarkdownView> {
       _taskContent = content;
     }
     final store = widget.attachments;
-    final MouseCursor? linkCursor =
-        _openModifier ? SystemMouseCursors.click : null;
+    final MouseCursor? linkCursor = _linkCursor.value;
     int Function(String href, String text)? linkOrdinal;
     Map<String, MarkdownElementBuilder>? attachmentBuilders;
     if (store != null) {
@@ -219,7 +217,10 @@ class _MarkdownViewState extends State<MarkdownView> {
         'a': _ChainLinkBuilder([
           if (onContext != null && pdfTap != null)
             AttachmentLinkBuilder(
-                store: store, refCounter: counter, mouseCursor: linkCursor),
+                store: store,
+                refCounter: counter,
+                mouseCursor: linkCursor,
+                mouseCursorRef: _linkCursor),
           ClipPageLinkBuilder(store, onOpenExternal: widget.onAttachmentLink),
         ]),
       };
@@ -246,6 +247,7 @@ class _MarkdownViewState extends State<MarkdownView> {
       gutter: widget.gutter,
       linkRefOrdinal: linkOrdinal,
       linkMouseCursor: linkCursor,
+      linkMouseCursorRef: _linkCursor,
       contextMenuBuilder: _contextMenu,
       highlightQuery: widget.highlightQuery,
       highlightColor: widget.highlightQuery == null ? null : t.searchMark,

@@ -33,11 +33,18 @@ class MainFlutterWindow: NSWindow {
       let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
       guard flags.contains(.command),
         let key = event.charactersIgnoringModifiers?.lowercased(),
-        key == "v" || key == "a",
+        key == "v" || key == "a" || key == "c" || key == "x" || key == "z",
         !self.commandSeenInEventStream
       else { return event }
       if event.type == .keyDown {
-        let method = key == "v" ? "paste" : "selectAll"
+        let method: String
+        switch key {
+        case "v": method = "paste"
+        case "a": method = "selectAll"
+        case "c": method = "copy"
+        case "x": method = "cut"
+        default: method = flags.contains(.shift) ? "redo" : "undo"
+        }
         NSLog("onenote: synthetic Cmd+\(key.uppercased()) intercepted, dispatching \(method)")
         self.pasteChannel?.invokeMethod(method, arguments: nil)
       }

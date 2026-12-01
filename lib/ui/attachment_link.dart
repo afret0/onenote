@@ -11,11 +11,13 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
     required this.store,
     this.refCounter,
     this.mouseCursor,
+    this.mouseCursorRef,
   });
 
   final AttachmentStore store;
   final AttachmentRefCounter? refCounter;
   final MouseCursor? mouseCursor;
+  final MarkdownLinkCursor? mouseCursorRef;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -40,6 +42,7 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
       MarkdownLinkSpan(
         href: href,
         refOrdinal: ordinal,
+        cursorRef: mouseCursorRef,
         mouseCursor: mouseCursor,
         children: [
           TextSpan(text: text, style: style),

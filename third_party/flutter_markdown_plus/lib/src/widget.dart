@@ -235,6 +235,7 @@ abstract class MarkdownWidget extends StatefulWidget {
     this.tocController,
     this.linkRefOrdinal,
     this.linkMouseCursor,
+    this.linkMouseCursorRef,
     this.gutter = 0,
   });
 
@@ -371,6 +372,8 @@ abstract class MarkdownWidget extends StatefulWidget {
   /// Cursor applied to link spans; null keeps the plain selectable-text cursor.
   final MouseCursor? linkMouseCursor;
 
+  final MarkdownLinkCursor? linkMouseCursorRef;
+
   /// Horizontal inset moved from an ancestor padding into each root block so
   /// clicks in the margin still start text selection.
   final double gutter;
@@ -394,6 +397,32 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
   MarkdownStyleSheet? _lastMergedSheet;
   final List<GestureRecognizer> _recognizers = <GestureRecognizer>[];
   final List<GlobalKey> _paragraphKeys = <GlobalKey>[];
+  MarkdownLinkCursor? _cursorRefListened;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCursorRef();
+  }
+
+  void _syncCursorRef() {
+    final MarkdownLinkCursor? ref = widget.linkMouseCursorRef;
+    if (identical(ref, _cursorRefListened)) {
+      return;
+    }
+    _cursorRefListened?.removeListener(_onLinkCursorChanged);
+    _cursorRefListened = ref;
+    ref?.addListener(_onLinkCursorChanged);
+  }
+
+  void _onLinkCursorChanged() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        RendererBinding.instance.mouseTracker.updateAllDevices();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   @override
   GlobalKey paragraphKey(int ordinal) {
@@ -416,6 +445,7 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
   @override
   void didUpdateWidget(MarkdownWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncCursorRef();
     if (widget.data != oldWidget.data ||
         widget.styleSheet != oldWidget.styleSheet ||
         widget.highlightQuery != oldWidget.highlightQuery ||
@@ -425,7 +455,9 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
         widget.highlightActiveInk != oldWidget.highlightActiveInk ||
         widget.highlightController != oldWidget.highlightController ||
         widget.tocController != oldWidget.tocController ||
-        widget.linkMouseCursor != oldWidget.linkMouseCursor ||
+        widget.linkMouseCursorRef != oldWidget.linkMouseCursorRef ||
+        (widget.linkMouseCursorRef == null &&
+            widget.linkMouseCursor != oldWidget.linkMouseCursor) ||
         widget.gutter != oldWidget.gutter) {
       _parseMarkdown();
     }
@@ -433,6 +465,7 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
 
   @override
   void dispose() {
+    _cursorRefListened?.removeListener(_onLinkCursorChanged);
     _disposeRecognizers();
     super.dispose();
   }
@@ -493,6 +526,7 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
       tocController: widget.tocController,
       linkRefOrdinal: widget.linkRefOrdinal,
       linkMouseCursor: widget.linkMouseCursor,
+      linkCursorRef: widget.linkMouseCursorRef,
       gutter: widget.gutter,
     );
 
@@ -579,6 +613,7 @@ class MarkdownBody extends MarkdownWidget {
     super.tocController,
     super.linkRefOrdinal,
     super.linkMouseCursor,
+    super.linkMouseCursorRef,
     super.gutter,
   });
 
