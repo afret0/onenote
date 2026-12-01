@@ -65,17 +65,17 @@ void main() {
     }
 
     await tester.scrollUntilVisible(
-        find.text('当前搜索全部笔记本（全不选或全选均为全部）。'), 300);
+        find.text('当前搜索全部笔记本与笔记。'), 300);
     await tester.pumpAndSettle();
     expect(checked('work'), isTrue);
     expect(checked('life'), isTrue);
-    expect(find.text('当前搜索全部笔记本（全不选或全选均为全部）。'), findsOneWidget);
+    expect(find.text('当前搜索全部笔记本与笔记。'), findsOneWidget);
 
     await tapRow('work');
     expect(checked('work'), isFalse);
     expect(checked('life'), isTrue);
     expect(state.searchScope, isNot(contains(work.id)));
-    expect(find.text('当前只搜索勾选的 1 个笔记本。'), findsOneWidget);
+    expect(find.text('当前搜索勾选的 1 个笔记本。'), findsOneWidget);
 
     await tapRow('work');
     expect(checked('work'), isTrue);
@@ -89,6 +89,6 @@ void main() {
     expect(state.searchScope, isEmpty);
     expect(checked('work'), isTrue);
     expect(checked('life'), isTrue);
-    expect(find.text('当前搜索全部笔记本（全不选或全选均为全部）。'), findsOneWidget);
+    expect(find.text('当前搜索全部笔记本与笔记。'), findsOneWidget);
   });
 }

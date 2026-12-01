@@ -79,6 +79,18 @@ void main() {
     expect(await db.searchNotes('', {}), isEmpty);
   });
 
+  test('search can exclude specific notes', () async {
+    final (notebook, note) = await seedNote(content: 'flutter rocks');
+    final other =
+        await db.createNote(notebook.id, title: 'pie', content: 'flutter pie');
+    expect(await db.searchNotes('flutter', {}), hasLength(2));
+    final filtered =
+        await db.searchNotes('flutter', {}, excludedNotes: {note.id});
+    expect(filtered.map((n) => n.id), [other.id]);
+    expect(await db.searchNotes('flutter', {}, excludedNotes: {other.id}),
+        hasLength(1));
+  });
+
   test('trash restore and hard delete remove versions', () async {
     final (_, note) = await seedNote();
     await db.saveNote(note.id, 'first', 'v2');

@@ -20,6 +20,7 @@ import 'password_prompts.dart';
 import 'shell_background.dart';
 import 'sync_settings_page.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.state});
@@ -38,6 +39,8 @@ class _SettingsPageState extends State<SettingsPage> {
   String _appVersion = '';
   int _versionTaps = 0;
   bool _privacyEntryUnlocked = false;
+  final Set<String> _scopeExpanded = {};
+  final Map<String, List<Note>> _scopeNotes = {};
 
   static const int _privacyUnlockTaps = 10;
 
@@ -805,6 +808,158 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  String _searchScopeSummary() {
+    if (state.searchScope.isEmpty && state.searchNoteExclusions.isEmpty) {
+      return '当前搜索全部笔记本与笔记。';
+    }
+    final parts = <String>[
+      state.searchScope.isEmpty
+          ? '全部笔记本'
+          : '勾选的 ${state.searchScope.length} 个笔记本',
+    ];
+    final excluded = state.searchNoteExclusions.values
+        .fold<int>(0, (sum, ids) => sum + ids.length);
+    if (excluded > 0) {
+      parts.add('排除 $excluded 篇笔记');
+    }
+    return '当前搜索${parts.join('，')}。';
+  }
+
+  Future<void> _toggleScopeExpanded(String notebookId) async {
+    if (_scopeExpanded.contains(notebookId)) {
+      setState(() => _scopeExpanded.remove(notebookId));
+      return;
+    }
+    final notes = await state.db.listNotes(notebookId: notebookId);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _scopeNotes[notebookId] = notes;
+      _scopeExpanded.add(notebookId);
+    });
+  }
+
+  Future<void> _toggleNotebookScope(Notebook notebook, bool? checked) async {
+    await state.clearNotebookSearchExclusions(notebook.id);
+    final current = state.effectiveSearchScope;
+    if (checked ?? false) {
+      current.add(notebook.id);
+    } else {
+      current.remove(notebook.id);
+    }
+    await state.setSearchScope(current);
+  }
+
+  Future<void> _toggleNoteScope(
+      Notebook notebook, Note note, bool? checked) async {
+    await state.setNoteExcludedFromSearch(
+        notebook.id, note.id, !(checked ?? false));
+    if (!mounted) {
+      return;
+    }
+    if (!state.effectiveSearchScope.contains(notebook.id) &&
+        _scopeExpanded.contains(notebook.id)) {
+      setState(() => _scopeExpanded.remove(notebook.id));
+    }
+  }
+
+  Widget _notebookScopeTile(Notebook notebook) {
+    final t = inkOf(context);
+    final inScope = state.effectiveSearchScope.contains(notebook.id);
+    final excluded = state.searchNoteExclusions[notebook.id]?.length ?? 0;
+    final expanded = _scopeExpanded.contains(notebook.id);
+    return CheckboxListTile(
+      value: inScope ? (excluded == 0 ? true : null) : false,
+      tristate: true,
+      onChanged: (checked) => _toggleNotebookScope(notebook, checked),
+      title: Text(notebook.name),
+      subtitle: inScope && excluded > 0
+          ? Text('已排除 $excluded 篇笔记',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: t.inkMuted))
+          : null,
+      secondary: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+                color: Color(notebook.color), shape: BoxShape.circle),
+          ),
+          const SizedBox(width: spaceXs),
+          Semantics(
+            button: true,
+            label: expanded ? '收起笔记' : '展开笔记',
+            child: IconButton(
+              onPressed: () => _toggleScopeExpanded(notebook.id),
+              padding: EdgeInsets.zero,
+              constraints:
+                  const BoxConstraints(minWidth: 44, minHeight: 44),
+              style: const ButtonStyle(
+                mouseCursor:
+                    WidgetStatePropertyAll(SystemMouseCursors.click),
+              ),
+              icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+            ),
+          ),
+        ],
+      ),
+      controlAffinity: ListTileControlAffinity.trailing,
+    );
+  }
+
+  Widget _noteScopeList(Notebook notebook) {
+    final t = inkOf(context);
+    final notes = _scopeNotes[notebook.id];
+    if (notes == null) {
+      return const SizedBox.shrink();
+    }
+    final inScope = state.effectiveSearchScope.contains(notebook.id);
+    if (notes.isEmpty) {
+      return Container(
+        width: double.infinity,
+        color: t.surfaceAlt,
+        padding: const EdgeInsets.fromLTRB(92, spaceSm, spaceMd, spaceSm),
+        child: Text('还没有笔记',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: t.inkFaint)),
+      );
+    }
+    return Material(
+      color: t.surfaceAlt,
+      child: Column(
+        children: [
+          for (final note in notes)
+            CheckboxListTile(
+              value: inScope &&
+                  !state.isNoteExcludedFromSearch(notebook.id, note.id),
+              onChanged: inScope
+                  ? (checked) => _toggleNoteScope(notebook, note, checked)
+                  : null,
+              dense: true,
+              title: Text(
+                noteDisplayTitle(note),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: inScope ? t.ink : t.inkMuted),
+              ),
+              controlAffinity: ListTileControlAffinity.trailing,
+              contentPadding: const EdgeInsets.only(left: 92, right: 16),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
@@ -1233,9 +1388,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _group([
           _SectionTitle('搜索范围'),
           Text(
-            state.searchScope.isEmpty
-                ? '当前搜索全部笔记本（全不选或全选均为全部）。'
-                : '当前只搜索勾选的 ${state.searchScope.length} 个笔记本。',
+            _searchScopeSummary(),
             style: Theme.of(context)
                 .textTheme
                 .bodySmall
@@ -1245,32 +1398,9 @@ class _SettingsPageState extends State<SettingsPage> {
           _SettingCard(children: [
             for (var i = 0; i < state.notebooks.length; i++) ...[
               if (i > 0) Divider(height: 1, color: t.hairline),
-              CheckboxListTile(
-                value: state.searchScope.isEmpty ||
-                    state.searchScope.contains(state.notebooks[i].id),
-                onChanged: (checked) {
-                  final allIds =
-                      state.notebooks.map((n) => n.id).toSet();
-                  final current = state.searchScope.isEmpty
-                      ? allIds
-                      : {...state.searchScope};
-                  if (checked ?? false) {
-                    current.add(state.notebooks[i].id);
-                  } else {
-                    current.remove(state.notebooks[i].id);
-                  }
-                  state.setSearchScope(current);
-                },
-                title: Text(state.notebooks[i].name),
-                secondary: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                      color: Color(state.notebooks[i].color),
-                      shape: BoxShape.circle),
-                ),
-                controlAffinity: ListTileControlAffinity.trailing,
-              ),
+              _notebookScopeTile(state.notebooks[i]),
+              if (_scopeExpanded.contains(state.notebooks[i].id))
+                _noteScopeList(state.notebooks[i]),
             ],
             if (state.notebooks.isEmpty)
               Padding(

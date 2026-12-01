@@ -178,6 +178,7 @@ class AppDb extends _$AppDb {
   static const lastViewScopeKey = 'lastViewScope';
   static const lastViewNoteKey = 'lastViewNote';
   static const narrowStartupKey = 'narrowStartup';
+  static const searchExcludeNotesPrefix = 'searchExcludeNotes:';
   static const bgThemeKey = 'bgTheme';
   static const bgScopeKey = 'bgScope';
   static const bgShapesKey = 'bgShapes';
@@ -760,7 +761,8 @@ class AppDb extends _$AppDb {
         ..orderBy([(t) => OrderingTerm.desc(t.deletedAt)]))
       .get();
 
-  Future<List<Note>> searchNotes(String query, Set<String> scope) async {
+  Future<List<Note>> searchNotes(String query, Set<String> scope,
+      {Set<String> excludedNotes = const {}}) async {
     if (query.isEmpty) {
       return [];
     }
@@ -768,6 +770,9 @@ class AppDb extends _$AppDb {
     final selection = select(notes)..where((t) => t.deletedAt.isNull());
     if (scope.isNotEmpty) {
       selection.where((t) => t.notebookId.isIn(scope));
+    }
+    if (excludedNotes.isNotEmpty) {
+      selection.where((t) => t.id.isNotIn(excludedNotes));
     }
     final rows = await selection.get();
     final hits = rows

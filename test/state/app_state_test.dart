@@ -411,6 +411,79 @@ void main() {
     expect(await db.getSetting(AppDb.narrowStartupKey), isNull);
   });
 
+  test('note exclusions persist, search filters them, new notes join',
+      () async {
+    final work = await db.createNotebook('work');
+    final keep = await seed(work, 'shared keep');
+    final drop = await seed(work, 'shared drop');
+    await state.init();
+
+    await state.setNoteExcludedFromSearch(work.id, drop.id, true);
+    expect(state.isNoteExcludedFromSearch(work.id, drop.id), isTrue);
+    expect(
+        await db.getSetting('${AppDb.searchExcludeNotesPrefix}${work.id}'),
+        drop.id);
+    expect((await state.search('shared')).map((n) => n.id), [keep.id]);
+
+    final restarted = await restartedState();
+    expect(restarted.searchNoteExclusions[work.id], {drop.id});
+    expect((await restarted.search('shared')).map((n) => n.id), [keep.id]);
+
+    final fresh = await seed(work, 'shared fresh');
+    expect((await restarted.search('shared')).map((n) => n.id),
+        containsAll([keep.id, fresh.id]));
+
+    await restarted.setNoteExcludedFromSearch(work.id, drop.id, false);
+    expect(restarted.searchNoteExclusions, isEmpty);
+    expect(
+        await db.getSetting('${AppDb.searchExcludeNotesPrefix}${work.id}'),
+        isNull);
+    expect(await restarted.search('shared'), hasLength(3));
+  });
+
+  test('excluding every note drops notebook from scope; clear restores all',
+      () async {
+    final work = await db.createNotebook('work');
+    now += 1000;
+    final life = await db.createNotebook('life');
+    final a = await seed(work, 'shared a');
+    final b = await seed(work, 'shared b');
+    await seed(life, 'shared life');
+    await state.init();
+
+    await state.setNoteExcludedFromSearch(work.id, a.id, true);
+    expect(state.searchScope, isEmpty);
+    expect(state.effectiveSearchScope, {work.id, life.id});
+    await state.setNoteExcludedFromSearch(work.id, b.id, true);
+    expect(state.searchScope, {life.id});
+    expect(state.effectiveSearchScope, {life.id});
+    expect((await state.search('shared')).map((n) => n.title),
+        ['shared life']);
+
+    await state.clearNotebookSearchExclusions(work.id);
+    await state.setSearchScope({work.id, life.id});
+    expect(state.searchScope, isEmpty);
+    expect(state.searchNoteExclusions, isEmpty);
+    expect(await state.search('shared'), hasLength(3));
+  });
+
+  test('hard delete prunes note exclusions', () async {
+    final work = await db.createNotebook('work');
+    final keep = await seed(work, 'shared keep');
+    final drop = await seed(work, 'shared drop');
+    await state.init();
+    await state.setNoteExcludedFromSearch(work.id, drop.id, true);
+    await state.setNoteExcludedFromSearch(work.id, keep.id, true);
+    expect(state.searchScope, isEmpty);
+
+    await state.trashNote(drop.id);
+    await state.hardDeleteNote(drop.id);
+    expect(state.searchNoteExclusions[work.id], {keep.id});
+    expect(
+        await db.getSetting('${AppDb.searchExcludeNotesPrefix}${work.id}'),
+        keep.id);
+  });
+
   test('setNotebookColor refreshes notebook list and lookup', () async {
     final work = await db.createNotebook('work');
     await state.init();
