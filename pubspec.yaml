@@ -142,3 +142,8 @@ flutter:
           weight: 600
         - asset: assets/fonts/CascadiaCodePL-700.ttf
           weight: 700
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: system
