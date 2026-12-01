@@ -64,7 +64,7 @@ class NoteViewState extends State<NoteView> {
   Timer? _autosave;
   int _lastLeaseTouch = 0;
   late final TextEditingController _titleController;
-  late final TextEditingController _contentController;
+  late final _FindHighlightController _contentController;
   final ScrollController _renderScroll = ScrollController();
   final ScrollController _editScroll = ScrollController();
   bool _showScrollTop = false;
@@ -109,7 +109,7 @@ class NoteViewState extends State<NoteView> {
   void initState() {
     super.initState();
     _titleController = TextEditingController();
-    _contentController = TextEditingController();
+    _contentController = _FindHighlightController();
     _renderScroll.addListener(_onRenderScroll);
     _highlight.addListener(_onHighlightChanged);
     _toc.addListener(_onTocChanged);
@@ -666,6 +666,7 @@ class NoteViewState extends State<NoteView> {
       _editing = false;
       _replaceOpen = false;
     });
+    _contentController.clearHighlight();
   }
 
   void _openFind() {
@@ -707,6 +708,7 @@ class NoteViewState extends State<NoteView> {
       _replaceOpen = false;
       _findOnly = false;
     });
+    _contentController.clearHighlight();
     _contentFocus.requestFocus();
   }
 
@@ -724,6 +726,7 @@ class NoteViewState extends State<NoteView> {
     _findMatches = matches;
     if (matches.isEmpty) {
       _findIndex = 0;
+      _syncFindHighlight();
       return;
     }
     final target = preferred ?? _findMatches[_findIndex.clamp(0, matches.length - 1)];
@@ -734,6 +737,23 @@ class NoteViewState extends State<NoteView> {
       }
     }
     _findIndex = best;
+    _syncFindHighlight();
+  }
+
+  void _syncFindHighlight() {
+    if (!_replaceOpen || _findMatches.isEmpty) {
+      _contentController.clearHighlight();
+      return;
+    }
+    final t = inkOf(context);
+    _contentController.setHighlight(
+      starts: _findMatches,
+      length: _findController.text.length,
+      active: _findIndex,
+      mark: t.searchMark,
+      activeMark: t.searchActive,
+      activeInk: t.searchActiveInk,
+    );
   }
 
   void _selectFindMatch() {
@@ -745,11 +765,13 @@ class NoteViewState extends State<NoteView> {
     _contentController.selection =
         TextSelection(baseOffset: start, extentOffset: end);
     if (!_editScroll.hasClients) {
+      developer.log('skip, 查找定位编辑滚动器未挂载, noteId: ${widget.noteId}');
       return;
     }
     final box =
         _editorFieldKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) {
+      developer.log('skip, 查找定位编辑渲染盒缺失, noteId: ${widget.noteId}');
       return;
     }
     final painter = TextPainter(
@@ -761,9 +783,12 @@ class NoteViewState extends State<NoteView> {
       textScaler: MediaQuery.textScalerOf(context),
     )..layout(maxWidth: math.max(1.0, box.size.width - spaceMd * 2));
     final viewport = _editScroll.position.viewportDimension;
-    final target = (painter.height - viewport * 0.4)
+    final prefixHeight = painter.height;
+    final target = (prefixHeight - viewport * 0.4)
         .clamp(0.0, _editScroll.position.maxScrollExtent);
     painter.dispose();
+    developer.log(
+        'hit, 查找定位, noteId: ${widget.noteId}, index: $_findIndex, offset: $start, 前缀高: ${prefixHeight.round()}, 目标滚动: ${target.round()}');
     _editScroll.animateTo(target,
         duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
   }
@@ -774,6 +799,7 @@ class NoteViewState extends State<NoteView> {
       return;
     }
     setState(() => _findIndex = (_findIndex + delta + count) % count);
+    _syncFindHighlight();
     _selectFindMatch();
   }
 
@@ -2006,6 +2032,87 @@ Future<void> showNoteHistory(
       },
     ),
   );
+}
+
+class _FindHighlightController extends TextEditingController {
+  List<int> _starts = const [];
+  int _length = 0;
+  int _active = -1;
+  Color? _mark;
+  Color? _activeMark;
+  Color? _activeInk;
+
+  void setHighlight({
+    required List<int> starts,
+    required int length,
+    required int active,
+    required Color mark,
+    required Color activeMark,
+    required Color activeInk,
+  }) {
+    if (listEquals(_starts, starts) &&
+        _length == length &&
+        _active == active &&
+        _mark == mark &&
+        _activeMark == activeMark &&
+        _activeInk == activeInk) {
+      return;
+    }
+    _starts = starts;
+    _length = length;
+    _active = active;
+    _mark = mark;
+    _activeMark = activeMark;
+    _activeInk = activeInk;
+    notifyListeners();
+  }
+
+  void clearHighlight() {
+    if (_starts.isEmpty) {
+      return;
+    }
+    _starts = const [];
+    _active = -1;
+    notifyListeners();
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    if (_starts.isEmpty ||
+        _length <= 0 ||
+        text.isEmpty ||
+        (withComposing && value.isComposingRangeValid)) {
+      return super.buildTextSpan(
+          context: context, style: style, withComposing: withComposing);
+    }
+    final children = <TextSpan>[];
+    var cursor = 0;
+    for (var i = 0; i < _starts.length; i++) {
+      final start = _starts[i];
+      if (start < cursor || start + _length > text.length) {
+        continue;
+      }
+      if (start > cursor) {
+        children.add(TextSpan(text: text.substring(cursor, start)));
+      }
+      children.add(TextSpan(
+        text: text.substring(start, start + _length),
+        style: TextStyle(
+          backgroundColor: i == _active ? _activeMark : _mark,
+          color: i == _active ? _activeInk : null,
+        ),
+      ));
+      cursor = start + _length;
+    }
+    if (cursor < text.length) {
+      children.add(TextSpan(text: text.substring(cursor)));
+    }
+    return TextSpan(style: style, children: children);
+  }
 }
 
 class _HistorySheet extends StatefulWidget {

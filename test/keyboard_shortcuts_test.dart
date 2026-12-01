@@ -487,4 +487,54 @@ void main() {
     expect(replacePanel(), findsNothing);
     expect(tester.widget<TextField>(contentField()).focusNode!.hasFocus, isTrue);
   });
+
+  testWidgets('find panel paints match highlights and scrolls to far match',
+      (tester) async {
+    wide(tester);
+    final filler = List.generate(80, (i) => 'line $i').join('\n');
+    final (state, _, _) =
+        await seed(tester, content: 'NEEDLE head\n$filler\nNEEDLE tail');
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+    await press(tester, LogicalKeyboardKey.keyF, meta: true);
+    await tester.enterText(hintField('查找（区分大小写）'), 'NEEDLE');
+    await tester.pumpAndSettle();
+    expect(find.text('1/2'), findsOneWidget);
+
+    final t = buildInkTheme(Brightness.dark).extension<InkTokens>()!;
+    List<(String, Color?)> hits() {
+      final root = contentController(tester).buildTextSpan(
+        context: tester.element(contentField()),
+        style: const TextStyle(fontSize: 16),
+        withComposing: false,
+      );
+      final out = <(String, Color?)>[];
+      root.visitChildren((s) {
+        if (s is TextSpan &&
+            (s.style?.backgroundColor == t.searchMark ||
+                s.style?.backgroundColor == t.searchActive)) {
+          out.add((s.text ?? '', s.style?.backgroundColor));
+        }
+        return true;
+      });
+      return out;
+    }
+
+    expect(hits(), [('NEEDLE', t.searchActive), ('NEEDLE', t.searchMark)]);
+    final scroll = tester.widget<TextField>(contentField()).scrollController!;
+    expect(scroll.position.pixels, 0);
+
+    await tester.tap(find.byTooltip('下一处'));
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(scroll.position.pixels, greaterThan(0));
+    expect(hits(), [('NEEDLE', t.searchMark), ('NEEDLE', t.searchActive)]);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(replacePanel(), findsNothing);
+    expect(hits(), isEmpty);
+  });
 }
