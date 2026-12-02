@@ -481,7 +481,7 @@ void main() {
       expect(tester.widget<Icon>(find.byIcon(Icons.check_box)).color, fill);
       expect(tester.widget<Text>(find.text('•')).style!.color, fill);
       final quoteText = tester
-          .widgetList<SelectableText>(find.byType(SelectableText))
+          .widgetList<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
           .firstWhere(
               (w) => (w.textSpan?.toPlainText() ?? '').contains('quote'));
       final quote = tester.widget<DecoratedBox>(find
@@ -493,7 +493,7 @@ void main() {
           ((quote.decoration as BoxDecoration).border! as Border).left.color,
           fill);
       final link = tester
-          .widgetList<SelectableText>(find.byType(SelectableText))
+          .widgetList<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
           .firstWhere(
               (w) => (w.textSpan?.toPlainText() ?? '').contains('link'));
       expect(linkColor(link.textSpan!, null), ink);
@@ -509,7 +509,7 @@ void main() {
           tester.widget<Icon>(find.byIcon(Icons.check_box)).color, t.accent);
       expect(tester.widget<Text>(find.text('•')).style!.color, t.accent);
       final plainLink = tester
-          .widgetList<SelectableText>(find.byType(SelectableText))
+          .widgetList<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
           .firstWhere(
               (w) => (w.textSpan?.toPlainText() ?? '').contains('link'));
       expect(linkColor(plainLink.textSpan!, null), t.accentText);
@@ -608,7 +608,8 @@ void main() {
     await tester.runAsync(() async {
       await state.init();
     });
-    final at = DateTime.now().subtract(const Duration(minutes: 5));
+    final now = DateTime.now();
+    final at = DateTime(now.year, now.month, now.day);
     state.sync.lastSyncAt = at.millisecondsSinceEpoch;
     await tester.pumpWidget(MaterialApp(
       theme: buildInkTheme(Brightness.dark),

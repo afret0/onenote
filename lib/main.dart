@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
+import 'data/app_log.dart';
 import 'data/container_migration.dart';
 import 'data/font_store.dart';
 import 'data/password_lock.dart';
@@ -20,6 +21,15 @@ import 'window_setup.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLog.open();
+  FlutterError.onError = (details) {
+    AppLog.write('fail, Flutter框架异常, err: ${details.exceptionAsString()}');
+    FlutterError.presentError(details);
+  };
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    AppLog.write('fail, 未捕获异常, err: $error\n$stack');
+    return false;
+  };
   SyntheticPaste.install();
   await migrateLegacyMacContainer();
   final db = AppDb(AppDb.openExecutor());

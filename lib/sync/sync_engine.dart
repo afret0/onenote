@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../data/app_db.dart';
+import '../data/app_log.dart';
 import '../data/attachment_store.dart';
 import '../data/password_lock.dart';
 import 'diff3.dart';
@@ -46,6 +47,7 @@ class SyncEngine extends ChangeNotifier {
   final AppDb db;
   final AttachmentStore? Function() _attachments;
   final RemoteStore? storeOverride;
+  Future<void> Function()? onMaintenance;
 
   static const manifestFile = 'manifest.json';
 
@@ -422,6 +424,10 @@ class SyncEngine extends ChangeNotifier {
       if (attachments != null) {
         await attachments.purgeUnreferenced(await db.allAttachmentRefs());
       }
+      final maintenance = onMaintenance;
+      if (maintenance != null) {
+        await maintenance();
+      }
       _ensureAlive();
       await _syncOnce(store);
       _ensureAlive();
@@ -445,6 +451,7 @@ class SyncEngine extends ChangeNotifier {
       lastError = '$err';
       outcome = SyncOutcome(ran: true, error: '$err');
       developer.log('fail, 同步失败本地数据保持不动, reason: $reason, err: $err');
+      AppLog.write('fail, 同步失败本地数据保持不动, reason: $reason, err: $err');
     } finally {
       if (started) {
         syncing = false;
@@ -1305,6 +1312,7 @@ class SyncEngine extends ChangeNotifier {
     } catch (err) {
       lastError = '$err';
       developer.log('fail, 以远端为准重建失败, err: $err');
+      AppLog.write('fail, 以远端为准重建失败, err: $err');
       return SyncOutcome(ran: true, error: '$err');
     } finally {
       syncing = false;

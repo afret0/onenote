@@ -128,4 +128,21 @@ void main() {
     await stateB.syncNow('pull-format');
     expect((await dbB.getNote(note.id)).format, AppDb.noteFormatRichtext);
   });
+
+  test('规范化不幂等时拦截转换保持原格式与内容', () async {
+    AppState.normalizeOverride = (s) => '$s\n';
+    addTearDown(() => AppState.normalizeOverride = null);
+    final notebook = await stateA.createNotebook('work');
+    now += 1000;
+    final note = await dbA.createNote(notebook.id,
+        title: 'doc', content: '# H\n\ntext\n');
+    final versions = await dbA.listVersions(note.id);
+    now += 1000;
+    final ok = await stateA.setNoteFormat(note.id, AppDb.noteFormatRichtext);
+    expect(ok, isFalse);
+    final fresh = await dbA.getNote(note.id);
+    expect(fresh.format, AppDb.noteFormatMarkdown);
+    expect(fresh.content, '# H\n\ntext\n');
+    expect(await dbA.listVersions(note.id), hasLength(versions.length));
+  });
 }

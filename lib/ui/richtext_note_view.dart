@@ -21,6 +21,7 @@ import '../state/app_state.dart';
 import '../window_setup.dart';
 import 'conflict_panel.dart';
 import 'dialogs.dart';
+import 'note_autosave.dart';
 import 'note_toc.dart';
 import 'password_prompts.dart';
 import 'richtext_blocks.dart';
@@ -74,7 +75,8 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   late final TextEditingController _titleController;
   bool _dirty = false;
   String _saveStatus = '';
-  Timer? _autosave;
+  late final NoteAutosave _autosave =
+      NoteAutosave(() => _save(silent: true));
   bool _suppressTx = false;
   StreamSubscription<EditorTransactionValue>? _txSub;
   final FocusNode _editorFocus = FocusNode();
@@ -133,7 +135,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
 
   @override
   void dispose() {
-    _autosave?.cancel();
+    _autosave.dispose();
     state.removeListener(_reloadIfIdle);
     _txSub?.cancel();
     _titleController.dispose();
@@ -217,9 +219,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
       return;
     }
     _dirty = true;
-    _autosave?.cancel();
-    _autosave =
-        Timer(const Duration(milliseconds: 800), () => _save(silent: true));
+    _autosave.poke();
     setState(() => _saveStatus = '未保存');
     _rebuildToc();
     _rebuildMatches();
@@ -260,7 +260,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   Future<void> _save({bool silent = false}) async {
-    _autosave?.cancel();
+    _autosave.cancel();
     final note = _note;
     final document = _document;
     if (note == null || document == null || !_dirty) {
@@ -1085,9 +1085,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
                   controller: _titleController,
                   onChanged: (_) {
                     _dirty = true;
-                    _autosave?.cancel();
-                    _autosave = Timer(const Duration(milliseconds: 800),
-                        () => _save(silent: true));
+                    _autosave.poke();
                     setState(() => _saveStatus = '未保存');
                   },
                   style: _titleStyle(context),

@@ -2,6 +2,7 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 
+import '../data/app_log.dart';
 import 'update_checker.dart';
 import 'update_installer.dart';
 
@@ -87,6 +88,7 @@ class SilentUpdateDownload extends ChangeNotifier {
         if (_generation != gen) return;
         error = err;
         developer.log('fail, 更新包静默下载失败, version: $version, err: $err');
+        AppLog.write('fail, 更新包静默下载失败, version: $version, err: $err');
       } finally {
         if (_generation == gen) {
           _running = false;

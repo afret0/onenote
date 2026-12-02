@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 
 import '../app_version.dart';
 import '../data/app_db.dart';
+import '../data/app_log.dart';
+import '../data/backup.dart';
 import '../data/bg_shape_kinds.dart';
 import '../data/bg_theme.dart';
 import '../data/font_store.dart';
@@ -257,6 +259,67 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (second) {
       await state.deletePrivacySpace();
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    final store = state.backups;
+    if (store == null) {
+      developer.log('skip, 备份导出不可用, 原因: web 端无本地备份存储');
+      return;
+    }
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: '导出备份',
+      fileName:
+          'onenote_backup_${DateTime.now().millisecondsSinceEpoch}.zip',
+    );
+    if (path == null) {
+      return;
+    }
+    try {
+      final file = await state.exportBackup(path);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(file == null ? '没有可备份的数据' : '备份已导出到 $path')));
+    } catch (e) {
+      developer.log('fail, 备份导出失败, target: $path, err: $e');
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('备份导出失败: $e')));
+    }
+  }
+
+  Future<void> _exportLog() async {
+    final log = AppLog.instance;
+    if (log == null) {
+      developer.log('skip, 日志导出不可用, 原因: web 端无本地日志');
+      return;
+    }
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: '导出运行日志',
+      fileName: 'onenote_log_${DateTime.now().millisecondsSinceEpoch}.log',
+    );
+    if (path == null) {
+      return;
+    }
+    try {
+      final file = await log.exportTo(path);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(file == null ? '暂无日志' : '日志已导出到 $path')));
+    } catch (e) {
+      developer.log('fail, 日志导出失败, target: $path, err: $e');
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('日志导出失败: $e')));
     }
   }
 
@@ -1159,6 +1222,16 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () => _editDays(
                   AppDb.versionRetentionKey, _versionDays, '版本历史保留天数'),
             ),
+            Divider(height: 1, color: t.hairline),
+            _SettingRow(
+              icon: Icons.archive_outlined,
+              title: '数据备份',
+              subtitle: kIsWeb
+                  ? 'web 端暂不支持本地备份'
+                  : '每日自动备份数据库与附件，保留最近 ${BackupStore.keepCount} 份',
+              action: '导出',
+              onTap: _exportBackup,
+            ),
           ]),
         ]),
         _group([
@@ -1449,6 +1522,16 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: '从 GitHub Release 获取新版本，可应用内安装',
               action: '',
               onTap: () => checkUpdateManually(context, state),
+            ),
+            Divider(height: 1, color: t.hairline),
+            _SettingRow(
+              icon: Icons.receipt_long_outlined,
+              title: '运行日志',
+              subtitle: kIsWeb
+                  ? 'web 端暂不支持本地日志'
+                  : '记录同步 / 保存冲突 / 更新与未捕获异常，可导出排查',
+              action: '导出',
+              onTap: _exportLog,
             ),
           ]),
         ]),

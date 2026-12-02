@@ -295,11 +295,12 @@ class _MarkdownViewState extends State<MarkdownView> {
     );
   }
 
-  Widget _contextMenu(BuildContext context, EditableTextState state) {
+  Widget _contextMenu(BuildContext context, SelectableRegionState state) {
     if (_suppressContextMenu) {
       return const SizedBox.shrink();
     }
-    return AdaptiveTextSelectionToolbar.editableText(editableTextState: state);
+    return AdaptiveTextSelectionToolbar.selectableRegion(
+        selectableRegionState: state);
   }
 
   void _releaseSuppress() {

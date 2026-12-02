@@ -41,6 +41,8 @@ void main() {
   }
 
   Future<void> tapVersion(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('版本'));
+    await tester.pump();
     await tester.tap(find.text('版本'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -136,6 +138,8 @@ void main() {
     final row = find.text('进入隐私空间');
     expect(row, findsOneWidget);
     expect(find.text('销毁隐私空间'), findsOneWidget);
+    await tester.ensureVisible(row);
+    await tester.pump();
     await tester.tap(row);
     await tester.pump();
     expect(switched, 1);

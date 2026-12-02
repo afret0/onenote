@@ -200,7 +200,7 @@ void main() {
       (WidgetTester tester) async {
     await seed(tester);
     final link = find.byWidgetPredicate((w) =>
-        w is SelectableText &&
+        w is Text &&
         w.textSpan != null &&
         w.textSpan!.toPlainText().contains('doc.pdf'));
     expect(link, findsOneWidget);

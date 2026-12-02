@@ -65,7 +65,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(controller.matches.length, 3);
-    expect(find.byType(SelectableText), findsWidgets);
+    expect(find.byWidgetPredicate((w) => w is Text && w.textSpan != null), findsWidgets);
     final offsets = controller.matches.map((m) => m.offset).toList();
     expect(offsets, orderedEquals(offsets.toList()..sort()));
   });
@@ -87,7 +87,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     final spans = tester
-        .widgetList<SelectableText>(find.byType(SelectableText))
+        .widgetList<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
         .map((w) => w.textSpan!)
         .toList();
     final texts = spans.map((s) => s.toPlainText()).toList();
@@ -109,7 +109,7 @@ void main() {
       home: const Scaffold(body: MarkdownView(content: '[t](https://e.com)')),
     ));
     await tester.pumpAndSettle();
-    final texts = tester.widgetList<SelectableText>(find.byType(SelectableText));
+    final texts = tester.widgetList<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null));
     MarkdownLinkSpan? link;
     for (final w in texts) {
       link = _findLinkSpan(w.textSpan!);
@@ -307,7 +307,7 @@ void main() {
     }
 
     for (final w
-        in tester.widgetList<SelectableText>(find.byType(SelectableText))) {
+        in tester.widgetList<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null))) {
       walk(w.textSpan!);
     }
     expect(mark, 1);
@@ -599,7 +599,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final paragraph = find.descendant(
-        of: find.byType(MarkdownView), matching: find.byType(SelectableText));
+        of: find.byType(MarkdownView), matching: find.byWidgetPredicate((w) => w is Text && w.textSpan != null));
     final elementsBefore = tester.elementList(paragraph).toList();
     expect(elementsBefore, isNotEmpty);
     final nav = find.byKey(const ValueKey('matchNav'));

@@ -43,8 +43,24 @@ jobs:
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
           echo "version=$version exists=$exists"
 
-  macos:
+  verify:
     needs: detect
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  macos:
+    needs: [detect, verify]
     if: needs.detect.outputs.exists == 'false'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -73,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    needs: detect
+    needs: [detect, verify]
     if: needs.detect.outputs.exists == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -114,7 +130,7 @@ jobs:
           if-no-files-found: error
 
   web:
-    needs: detect
+    needs: [detect, verify]
     if: needs.detect.outputs.exists == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -138,7 +154,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: detect
+    needs: [detect, verify]
     if: needs.detect.outputs.exists == 'false'
     runs-on: windows-latest
     timeout-minutes: 45

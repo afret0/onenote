@@ -768,31 +768,39 @@ class AppDb extends _$AppDb {
     if (query.isEmpty) {
       return [];
     }
-    final needle = query.toLowerCase();
-    final selection = select(notes)..where((t) => t.deletedAt.isNull());
+    final escaped = query
+        .replaceAll('\\', '\\\\')
+        .replaceAll('%', '\\%')
+        .replaceAll('_', '\\_');
+    final pattern = '%$escaped%';
+    final selection = select(notes)
+      ..where((t) => t.deletedAt.isNull())
+      ..where((t) =>
+          t.title.like(pattern, escapeChar: '\\') |
+          t.content.like(pattern, escapeChar: '\\'))
+      ..orderBy([(t) => OrderingTerm.desc(t.updateAt)]);
     if (scope.isNotEmpty) {
       selection.where((t) => t.notebookId.isIn(scope));
     }
     if (excludedNotes.isNotEmpty) {
       selection.where((t) => t.id.isNotIn(excludedNotes));
     }
-    final rows = await selection.get();
-    final hits = rows
-        .where((n) =>
-            n.title.toLowerCase().contains(needle) ||
-            n.content.toLowerCase().contains(needle))
-        .toList()
-      ..sort((a, b) => b.updateAt.compareTo(a.updateAt));
-    return hits;
+    return selection.get();
   }
 
   Future<Set<String>> allAttachmentRefs() async {
     final refs = <String>{};
-    for (final note in await select(notes).get()) {
-      refs.addAll(AttachmentStore.referencedIds(note.content));
+    final noteRows =
+        await (selectOnly(notes)..addColumns([notes.content])).get();
+    for (final row in noteRows) {
+      refs.addAll(AttachmentStore.referencedIds(row.read(notes.content)!));
     }
-    for (final version in await select(noteVersions).get()) {
-      refs.addAll(AttachmentStore.referencedIds(version.content));
+    final versionRows =
+        await (selectOnly(noteVersions)..addColumns([noteVersions.content]))
+            .get();
+    for (final row in versionRows) {
+      refs.addAll(
+          AttachmentStore.referencedIds(row.read(noteVersions.content)!));
     }
     return refs;
   }

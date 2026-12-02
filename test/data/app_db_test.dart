@@ -91,6 +91,15 @@ void main() {
         hasLength(1));
   });
 
+  test('search treats LIKE wildcards as literals', () async {
+    final (notebook, _) = await seedNote(content: '100% done_a');
+    await db.createNote(notebook.id, title: 'other', content: '100X doneZa');
+    expect(await db.searchNotes('100%', {}), hasLength(1));
+    expect(await db.searchNotes('done_a', {}), hasLength(1));
+    expect(await db.searchNotes('DONE_A', {}), hasLength(1));
+    expect(await db.searchNotes('100_', {}), isEmpty);
+  });
+
   test('trash restore and hard delete remove versions', () async {
     final (_, note) = await seedNote();
     await db.saveNote(note.id, 'first', 'v2');

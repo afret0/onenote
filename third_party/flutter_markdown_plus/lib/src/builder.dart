@@ -227,9 +227,6 @@ class MarkdownBuilder implements md.NodeVisitor {
     required this.paddingBuilders,
     required this.listItemCrossAxisAlignment,
     this.fitContent = false,
-    this.onSelectionChanged,
-    this.onTapText,
-    this.contextMenuBuilder,
     this.softLineBreak = false,
     this.highlightQuery,
     this.highlightColor,
@@ -308,17 +305,6 @@ class MarkdownBuilder implements md.NodeVisitor {
   /// Defaults to [MarkdownListItemCrossAxisAlignment.baseline], which
   /// does not allow for intrinsic height measurements.
   final MarkdownListItemCrossAxisAlignment listItemCrossAxisAlignment;
-
-  /// Called when the user changes selection when [selectable] is set to true.
-  final MarkdownOnSelectionChangedCallback? onSelectionChanged;
-
-  /// Default tap handler used when [selectable] is set to true
-  final VoidCallback? onTapText;
-
-  /// Builds the text selection toolbar when [selectable] is set to true.
-  ///
-  /// Set this to null to suppress the text selection context menu.
-  final EditableTextContextMenuBuilder? contextMenuBuilder;
 
   /// The soft line break is used to identify the spaces at the end of aline of
   /// text and the leading spaces in the immediately following the line of text.
@@ -1011,8 +997,11 @@ class MarkdownBuilder implements md.NodeVisitor {
         inline.children,
         textAlign,
       );
+      final Widget single = mergedInlines.length == 1
+          ? mergedInlines.single
+          : const SizedBox.shrink();
       final List<Widget> wrapChildren =
-          mergedInlines.length == 1 && mergedInlines.single is SelectableText
+          mergedInlines.length == 1 && single is Text && single.textSpan != null
               ? <Widget>[
                   _TextHitSlack(
                     alignment: _blockHitAlignment(blockAlignment),
@@ -1153,27 +1142,9 @@ class MarkdownBuilder implements md.NodeVisitor {
     if (recolored == null) {
       return widget;
     }
-    if (widget is SelectableText) {
-      return SelectableText.rich(
-        recolored,
-        key: key,
-        textAlign: widget.textAlign,
-        strutStyle: widget.strutStyle,
-        textScaler: widget.textScaler,
-        scrollPhysics: widget.scrollPhysics,
-        onSelectionChanged: widget.onSelectionChanged,
-        onTap: widget.onTap,
-        contextMenuBuilder: widget.contextMenuBuilder,
-      );
-    }
     if (widget is Text) {
-      return Text.rich(
-        recolored,
-        key: key,
-        textAlign: widget.textAlign,
-        strutStyle: widget.strutStyle,
-        textScaler: widget.textScaler,
-      );
+      return _textWidget(recolored,
+          textAlign: widget.textAlign, strutStyle: widget.strutStyle, key: key);
     }
     return widget;
   }
@@ -1450,30 +1421,22 @@ class MarkdownBuilder implements md.NodeVisitor {
             forceStrutHeight: true,
           )
         : null;
-    if (selectable) {
-      return SelectableText.rich(
-        text,
-        textScaler: styleSheet.textScaler,
-        textAlign: textAlign ?? TextAlign.start,
-        strutStyle: strutStyle,
-        scrollPhysics: const NeverScrollableScrollPhysics(),
-        onSelectionChanged: onSelectionChanged != null
-            ? (TextSelection selection, SelectionChangedCause? cause) =>
-                onSelectionChanged!(text.toPlainText(), selection, cause)
-            : null,
-        onTap: onTapText,
-        contextMenuBuilder: contextMenuBuilder,
-        key: k,
-      );
-    } else {
-      return Text.rich(
-        text,
-        textScaler: styleSheet.textScaler,
-        textAlign: textAlign ?? TextAlign.start,
-        strutStyle: strutStyle,
-        key: k,
-      );
-    }
+    return _textWidget(text, textAlign: textAlign, strutStyle: strutStyle, key: k);
+  }
+
+  // Single construction site for paragraph text widgets: selection is provided
+  // by the SelectionArea wrapped around the whole body, so paragraphs are plain
+  // Text.rich with no inner scrollable, focus node or selection owner. Every
+  // rebuild path must go through here so properties can never drift apart.
+  Widget _textWidget(TextSpan text,
+      {TextAlign? textAlign, StrutStyle? strutStyle, Key? key}) {
+    return Text.rich(
+      text,
+      textScaler: styleSheet.textScaler,
+      textAlign: textAlign ?? TextAlign.start,
+      strutStyle: strutStyle,
+      key: key,
+    );
   }
 }
 

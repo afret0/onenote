@@ -25,6 +25,7 @@ import 'attachment_viewer.dart';
 import 'conflict_panel.dart';
 import 'dialogs.dart';
 import 'markdown_view.dart';
+import 'note_autosave.dart';
 import 'note_toc.dart';
 import 'password_prompts.dart';
 import 'richtext_note_view.dart';
@@ -61,7 +62,8 @@ class NoteViewState extends State<NoteView> {
   bool _editing = false;
   bool _dirty = false;
   String _saveStatus = '';
-  Timer? _autosave;
+  late final NoteAutosave _autosave =
+      NoteAutosave(() => _save(silent: true));
   int _lastLeaseTouch = 0;
   late final TextEditingController _titleController;
   late final _FindHighlightController _contentController;
@@ -306,7 +308,7 @@ class NoteViewState extends State<NoteView> {
 
   @override
   void dispose() {
-    _autosave?.cancel();
+    _autosave.dispose();
     state.removeListener(_reloadIfIdle);
     HardwareKeyboard.instance.removeHandler(_syncEditorOpenModifier);
     _titleController.dispose();
@@ -608,8 +610,7 @@ class NoteViewState extends State<NoteView> {
   void _changed() {
     _touchLease();
     _dirty = true;
-    _autosave?.cancel();
-    _autosave = Timer(const Duration(milliseconds: 800), () => _save(silent: true));
+    _autosave.poke();
     setState(() => _saveStatus = '未保存');
     if (_replaceOpen) {
       _refreshFindMatches(null);
@@ -617,7 +618,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _save({bool silent = false}) async {
-    _autosave?.cancel();
+    _autosave.cancel();
     final note = _note;
     if (note == null || !_dirty) {
       return;

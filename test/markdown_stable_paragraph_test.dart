@@ -25,10 +25,10 @@ void main() {
           ),
         );
     await tester.pumpWidget(frame(28));
-    final before = tester.elementList(find.byType(SelectableText)).toList();
+    final before = tester.elementList(find.byWidgetPredicate((w) => w is Text && w.textSpan != null)).toList();
     expect(before.length, 3);
     await tester.pumpWidget(frame(30));
-    final after = tester.elementList(find.byType(SelectableText)).toList();
+    final after = tester.elementList(find.byWidgetPredicate((w) => w is Text && w.textSpan != null)).toList();
     expect(after.length, before.length);
     for (var i = 0; i < before.length; i++) {
       expect(identical(before[i], after[i]), isTrue);
@@ -70,12 +70,12 @@ void main() {
         );
     await tester.pumpWidget(frame());
     await tester.pumpAndSettle();
-    final before = tester.elementList(find.byType(SelectableText)).toList();
+    final before = tester.elementList(find.byWidgetPredicate((w) => w is Text && w.textSpan != null)).toList();
     expect(before, isNotEmpty);
     await tester.runAsync(() => state.refresh());
     await tester.pumpWidget(frame());
     await tester.pumpAndSettle();
-    final after = tester.elementList(find.byType(SelectableText)).toList();
+    final after = tester.elementList(find.byWidgetPredicate((w) => w is Text && w.textSpan != null)).toList();
     expect(after.length, before.length);
     for (var i = 0; i < before.length; i++) {
       expect(identical(before[i], after[i]), isTrue);

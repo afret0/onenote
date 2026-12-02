@@ -22,7 +22,7 @@ import '_functions_io.dart' if (dart.library.js_interop) '_functions_web.dart';
 ///
 /// Used by [MarkdownWidget.onSelectionChanged]
 typedef MarkdownOnSelectionChangedCallback = void Function(
-    String? text, TextSelection selection, SelectionChangedCause? cause);
+    String? text, TextSelection? selection, SelectionChangedCause? cause);
 
 /// Signature for callbacks used by [MarkdownWidget] when the user taps a link.
 /// The callback will return the link text, destination, and title from the
@@ -212,7 +212,6 @@ abstract class MarkdownWidget extends StatefulWidget {
     this.syntaxHighlighter,
     this.onSelectionChanged,
     this.onTapLink,
-    this.onTapText,
     this.contextMenuBuilder = _defaultContextMenuBuilder,
     this.imageDirectory,
     this.blockSyntaxes,
@@ -268,21 +267,18 @@ abstract class MarkdownWidget extends StatefulWidget {
   /// Called when the user changes selection when [selectable] is set to true.
   final MarkdownOnSelectionChangedCallback? onSelectionChanged;
 
-  /// Default tap handler used when [selectable] is set to true
-  final VoidCallback? onTapText;
-
   /// Builds the text selection toolbar when [selectable] is set to true.
   ///
   /// Defaults to the platform-adaptive Flutter text selection toolbar. Set this
   /// to null to suppress the text selection context menu.
-  final EditableTextContextMenuBuilder? contextMenuBuilder;
+  final SelectableRegionContextMenuBuilder? contextMenuBuilder;
 
   static Widget _defaultContextMenuBuilder(
     BuildContext context,
-    EditableTextState editableTextState,
+    SelectableRegionState selectableRegionState,
   ) {
-    return AdaptiveTextSelectionToolbar.editableText(
-      editableTextState: editableTextState,
+    return AdaptiveTextSelectionToolbar.selectableRegion(
+      selectableRegionState: selectableRegionState,
     );
   }
 
@@ -513,9 +509,6 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
       paddingBuilders: widget.paddingBuilders,
       fitContent: widget.fitContent,
       listItemCrossAxisAlignment: widget.listItemCrossAxisAlignment,
-      onSelectionChanged: widget.onSelectionChanged,
-      onTapText: widget.onTapText,
-      contextMenuBuilder: widget.contextMenuBuilder,
       softLineBreak: widget.softLineBreak,
       highlightQuery: widget.highlightQuery,
       highlightColor: widget.highlightColor,
@@ -566,7 +559,21 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
   }
 
   @override
-  Widget build(BuildContext context) => widget.build(context, _children);
+  Widget build(BuildContext context) {
+    final Widget child = widget.build(context, _children);
+    if (!widget.selectable) {
+      return child;
+    }
+    return SelectionArea(
+      contextMenuBuilder:
+          widget.contextMenuBuilder ?? MarkdownWidget._defaultContextMenuBuilder,
+      onSelectionChanged: widget.onSelectionChanged == null
+          ? null
+          : (SelectedContent? content) => widget.onSelectionChanged!(
+              content?.plainText ?? '', null, null),
+      child: child,
+    );
+  }
 }
 
 /// A non-scrolling widget that parses and displays Markdown.
@@ -589,7 +596,6 @@ class MarkdownBody extends MarkdownWidget {
     super.syntaxHighlighter,
     super.onSelectionChanged,
     super.onTapLink,
-    super.onTapText,
     super.contextMenuBuilder,
     super.imageDirectory,
     super.blockSyntaxes,
@@ -655,7 +661,6 @@ class Markdown extends MarkdownWidget {
     super.syntaxHighlighter,
     super.onSelectionChanged,
     super.onTapLink,
-    super.onTapText,
     super.contextMenuBuilder,
     super.imageDirectory,
     super.blockSyntaxes,

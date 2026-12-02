@@ -347,7 +347,11 @@ class _HomePageState extends State<HomePage> {
         }
       }
     }
-    await state.setNoteFormat(note.id, target);
+    final ok = await state.setNoteFormat(note.id, target);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('转换失败：内容规范化不稳定，已保持原格式')));
+    }
   }
 
   Future<void> _trashFromList(Note note) async {

@@ -18,12 +18,15 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    final editable =
-        tester.widget<EditableText>(find.byType(EditableText).first);
+    final theme = tester.widget<TextSelectionTheme>(find
+        .descendant(
+            of: find.byType(MarkdownView),
+            matching: find.byType(TextSelectionTheme))
+        .first);
     final expected =
         readableOn(tint, t.paper, ratio: 3).withValues(alpha: 0.4);
-    expect(editable.selectionColor, expected);
-    expect(editable.selectionColor, isNot(t.accent.withValues(alpha: 0.4)));
+    expect(theme.data.selectionColor, expected);
+    expect(theme.data.selectionColor, isNot(t.accent.withValues(alpha: 0.4)));
   });
 
   testWidgets('rendered selection color falls back to accent without tint',
@@ -36,9 +39,12 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    final editable =
-        tester.widget<EditableText>(find.byType(EditableText).first);
-    expect(editable.selectionColor, t.accent.withValues(alpha: 0.4));
+    final theme = tester.widget<TextSelectionTheme>(find
+        .descendant(
+            of: find.byType(MarkdownView),
+            matching: find.byType(TextSelectionTheme))
+        .first);
+    expect(theme.data.selectionColor, t.accent.withValues(alpha: 0.4));
   });
 
   testWidgets('inline code chip keeps its background translucent',
@@ -51,7 +57,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    final rich = tester.widget<SelectableText>(find.byType(SelectableText).first);
+    final rich = tester.widget<Text>(find.byWidgetPredicate((w) => w is Text && w.textSpan != null).first);
     Color? chip;
     void visit(InlineSpan span) {
       if (span is TextSpan) {

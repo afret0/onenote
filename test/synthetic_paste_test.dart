@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:desktop_drop/src/native_transport.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
@@ -305,7 +306,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final paragraph = find.byWidgetPredicate((w) =>
-        w is SelectableText &&
+        w is Text &&
         (w.data ?? w.textSpan?.toPlainText() ?? '').contains(content));
     expect(paragraph, findsOneWidget);
     final start = tester.getTopLeft(paragraph) + const Offset(2, 16);
@@ -390,7 +391,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final paragraph = find.byWidgetPredicate((w) =>
-        w is SelectableText &&
+        w is Text &&
         (w.data ?? w.textSpan?.toPlainText() ?? '').contains('see example'));
     expect(paragraph, findsOneWidget);
     final start = tester.getTopLeft(paragraph) + const Offset(2, 16);
@@ -402,20 +403,22 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    final editableFinder = find.descendant(
-        of: paragraph, matching: find.byType(EditableText));
-    final before = tester
-        .state<EditableTextState>(editableFinder)
-        .textEditingValue
-        .selection;
-    expect(before.isCollapsed, isFalse);
+    String? selectedText() {
+      final registrar =
+          SelectionContainer.maybeOf(tester.element(paragraph));
+      final content = registrar is SelectionHandler
+          ? (registrar as SelectionHandler).getSelectedContent()
+          : null;
+      return content?.plainText;
+    }
+
+    final before = selectedText();
+    expect(before, isNotNull);
+    expect(before, isNotEmpty);
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
     await tester.pumpAndSettle();
-    final after = tester
-        .state<EditableTextState>(editableFinder)
-        .textEditingValue
-        .selection;
+    final after = selectedText();
     expect(after, before);
 
     await deliverSynthetic('copy');

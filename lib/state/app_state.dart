@@ -9,7 +9,9 @@ import 'package:uuid/uuid.dart';
 
 import '../clip/clip_server.dart';
 import '../data/app_db.dart';
+import '../data/app_log.dart';
 import '../data/attachment_store.dart';
+import '../data/backup.dart';
 import '../data/bg_shape_kinds.dart';
 import '../data/bg_theme.dart';
 import '../data/font_catalog.dart';
@@ -48,6 +50,7 @@ class AppState extends ChangeNotifier {
     sync = SyncEngine(db,
         attachments: () => attachments, storeOverride: syncStoreOverride);
     sync.addListener(_onSyncChanged);
+    sync.onMaintenance = runDailyBackup;
     attempts = LockAttempts(this.globalDb);
   }
 
@@ -93,6 +96,7 @@ class AppState extends ChangeNotifier {
   late final SyncEngine sync;
 
   AttachmentStore? attachments;
+  BackupStore? backups;
   LocalFontStore? fonts;
   final LocalFontStore? fontStoreOverride;
 
@@ -150,6 +154,8 @@ class AppState extends ChangeNotifier {
     if (!kIsWeb) {
       attachments = await AttachmentStore.open(spaceId: spaceId);
       await purgeAttachments();
+      backups = await BackupStore.open();
+      unawaited(runDailyBackup());
     } else {
       developer.log('skip, web 端附件存储未启用, 原因: 附件随同步阶段支持 web');
     }
@@ -935,6 +941,7 @@ class AppState extends ChangeNotifier {
     final current = await db.findNote(id);
     if (current == null) {
       developer.log('hit, 保存时远端已删除该笔记按本地改动优先复活, noteId: $id');
+      AppLog.write('hit, 保存时远端已删除该笔记按本地改动优先复活, noteId: $id');
       await db.applyRemoteNote(id, before.notebookId, title, content,
           before.sortKey, before.createAt, db.clock(), before.deletedAt,
           format: before.format);
@@ -966,6 +973,8 @@ class AppState extends ChangeNotifier {
         nextContent = merge.autoMerged;
         developer.log(
             'done, 保存时远端已更新 diff3 自动合并, noteId: $id, mergedLength: ${nextContent.length}');
+        AppLog.write(
+            'done, 保存时远端已更新 diff3 自动合并, noteId: $id, mergedLength: ${nextContent.length}');
       }
     }
     final saved =
@@ -984,6 +993,8 @@ class AppState extends ChangeNotifier {
         'segments': conflictSegments,
       });
       developer.log(
+          'hit, 保存内容与远端更新冲突进入裁决面板, noteId: $id, conflictCount: ${conflictSegments.where((s) => s['conflict'] == true).length}');
+      AppLog.write(
           'hit, 保存内容与远端更新冲突进入裁决面板, noteId: $id, conflictCount: ${conflictSegments.where((s) => s['conflict'] == true).length}');
     }
     if (saved || conflictSegments != null) {
@@ -1108,6 +1119,35 @@ class AppState extends ChangeNotifier {
       return;
     }
     await store.purgeUnreferenced(await db.allAttachmentRefs());
+  }
+
+  Future<void> runDailyBackup() async {
+    final store = backups;
+    if (store == null ||
+        kIsWeb ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    try {
+      await store.runDaily();
+    } catch (e) {
+      developer.log('fail, 每日备份失败, err: $e');
+    }
+  }
+
+  Future<File?> exportBackup(String targetPath) async {
+    final store = backups;
+    if (store == null) {
+      return null;
+    }
+    final file = await store.create();
+    if (file == null) {
+      return null;
+    }
+    final target = File(targetPath);
+    await target.writeAsBytes(await file.readAsBytes());
+    developer.log('done, 备份已导出, target: $targetPath');
+    return target;
   }
 
   Future<void> _loadSearchSelection() async {
@@ -1315,23 +1355,34 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setNoteFormat(String id, String format) async {
+  @visibleForTesting
+  static String Function(String)? normalizeOverride;
+
+  Future<bool> setNoteFormat(String id, String format) async {
     if (format != AppDb.noteFormatMarkdown &&
         format != AppDb.noteFormatRichtext) {
       developer.log('skip, 笔记格式非法不写入, noteId: $id, raw: $format');
-      return;
+      return false;
     }
     if (isNoteLocked(id)) {
       developer.log('skip, 笔记已上锁拦截格式切换, noteId: $id');
-      return;
+      return false;
     }
     final note = await db.getNote(id);
     if (note.format == format) {
       developer.log('skip, 笔记格式未变化, noteId: $id, format: $format');
-      return;
+      return true;
     }
     if (format == AppDb.noteFormatRichtext) {
-      final normalized = richtextNormalize(note.content);
+      final normalize = normalizeOverride ?? richtextNormalize;
+      final normalized = normalize(note.content);
+      if (normalize(normalized) != normalized) {
+        developer.log(
+            'fail, 富文本规范化不幂等拦截转换保持原格式, noteId: $id, oldLength: ${note.content.length}, newLength: ${normalized.length}');
+        AppLog.write(
+            'fail, 富文本规范化不幂等拦截转换保持原格式, noteId: $id, oldLength: ${note.content.length}, newLength: ${normalized.length}');
+        return false;
+      }
       if (normalized != note.content) {
         developer.log(
             'hit, 转富文本先规范化内容并记版本, noteId: $id, oldLength: ${note.content.length}, newLength: ${normalized.length}');
@@ -1343,6 +1394,7 @@ class AppState extends ChangeNotifier {
     await refresh();
     _pushAfterWrite('setNoteFormat');
     developer.log('done, 笔记格式已切换, noteId: $id, format: $format');
+    return true;
   }
 
   Future<void> setClipEnabled(bool enabled) async {
