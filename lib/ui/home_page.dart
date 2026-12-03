@@ -1029,6 +1029,7 @@ class _HomePageState extends State<HomePage> {
                   width: 28,
                   height: 28,
                   child: Semantics(
+                    container: true,
                     button: true,
                     label: '新建笔记',
                     child: IconButton(
