@@ -25,9 +25,11 @@ class PdfInline extends StatefulWidget {
 }
 
 class _PdfInlineState extends State<PdfInline> {
-  List<Uint8List> _pages = const [];
+  List<Uint8List?> _pages = const [];
+  List<Size> _sizes = const [];
   bool _failed = false;
-  double _renderedWidth = 0;
+  bool _loading = false;
+  double _passWidth = 0;
   int _loadSeq = 0;
   Timer? _reloadTimer;
 
@@ -39,14 +41,19 @@ class _PdfInlineState extends State<PdfInline> {
   }
 
   Future<void> _load(double width) async {
-    if (width <= 0 || (_renderedWidth == width && !_failed)) {
+    if (width <= 0 || _loading) {
       return;
     }
     final seq = ++_loadSeq;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
+    _loading = true;
+    _passWidth = width;
     try {
       final bytes = await widget.store.read(widget.id);
-      if (bytes == null || !mounted || seq != _loadSeq) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      if (bytes == null) {
+        setState(() => _failed = true);
         return;
       }
       final doc = await PdfDocument.openData(bytes);
@@ -54,9 +61,32 @@ class _PdfInlineState extends State<PdfInline> {
         await doc.close();
         return;
       }
-      final images = <Uint8List>[];
-      for (var i = 1; i <= doc.pagesCount; i++) {
+      final count = doc.pagesCount;
+      if (count == 0) {
+        await doc.close();
+        if (mounted && seq == _loadSeq) {
+          setState(() => _failed = true);
+        }
+        return;
+      }
+      final sizes = <Size>[];
+      for (var i = 1; i <= count; i++) {
         final page = await doc.getPage(i);
+        sizes.add(Size(page.width, page.height));
+        await page.close();
+        if (!mounted || seq != _loadSeq) {
+          await doc.close();
+          return;
+        }
+      }
+      setState(() {
+        _sizes = sizes;
+        _pages =
+            _pages.length == count ? _pages : List<Uint8List?>.filled(count, null);
+      });
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      for (var i = 0; i < count; i++) {
+        final page = await doc.getPage(i + 1);
         final targetWidth = width * dpr;
         final targetHeight = targetWidth * page.height / page.width;
         final rendered = await page.render(
@@ -71,23 +101,50 @@ class _PdfInlineState extends State<PdfInline> {
           return;
         }
         if (rendered != null) {
-          images.add(rendered.bytes);
+          setState(() {
+            _pages = [..._pages]..[i] = rendered.bytes;
+          });
         }
       }
       await doc.close();
-      if (!mounted || seq != _loadSeq) {
-        return;
-      }
-      setState(() {
-        _pages = images;
-        _renderedWidth = width;
-        _failed = images.isEmpty;
-      });
     } catch (_) {
       if (mounted && seq == _loadSeq) {
-        setState(() => _failed = true);
+        setState(() {
+          if (_pages.every((p) => p == null)) {
+            _failed = true;
+          }
+        });
+      }
+    } finally {
+      if (seq == _loadSeq) {
+        _loading = false;
+        if (mounted) {
+          setState(() {});
+        }
       }
     }
+  }
+
+  Widget _pageBox(double width, int index, InkTokens t) {
+    final bytes = index < _pages.length ? _pages[index] : null;
+    if (bytes != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radiusSm),
+        child: Image.memory(bytes, fit: BoxFit.fitWidth, gaplessPlayback: true),
+      );
+    }
+    final size = _sizes[index];
+    return Container(
+      height: width * size.height / size.width,
+      decoration: BoxDecoration(
+        color: t.surfaceAlt,
+        borderRadius: BorderRadius.circular(radiusMd),
+        border: Border.all(color: t.hairline),
+      ),
+      child: index == 0
+          ? const Center(child: CircularProgressIndicator())
+          : null,
+    );
   }
 
   @override
@@ -98,9 +155,9 @@ class _PdfInlineState extends State<PdfInline> {
     final t = inkOf(context);
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth;
-      if (!_failed && _pages.isEmpty) {
+      if (!_failed && _sizes.isEmpty && !_loading) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _load(width));
-      } else if (!_failed && _renderedWidth != width) {
+      } else if (!_failed && _sizes.isNotEmpty && _passWidth != width) {
         _reloadTimer?.cancel();
         _reloadTimer = Timer(const Duration(milliseconds: 250), () {
           if (mounted) {
@@ -111,7 +168,7 @@ class _PdfInlineState extends State<PdfInline> {
       if (_failed) {
         return const SizedBox.shrink();
       }
-      if (_pages.isEmpty) {
+      if (_sizes.isEmpty) {
         return Container(
           height: 160,
           decoration: BoxDecoration(
@@ -125,14 +182,10 @@ class _PdfInlineState extends State<PdfInline> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final bytes in _pages)
+          for (var i = 0; i < _sizes.length; i++)
             Padding(
               padding: const EdgeInsets.only(bottom: spaceSm),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(radiusSm),
-                child: Image.memory(bytes,
-                    fit: BoxFit.fitWidth, gaplessPlayback: true),
-              ),
+              child: _pageBox(width, i, t),
             ),
         ],
       );
