@@ -338,4 +338,137 @@ void main() {
     expect(content.cursorColor, readableOn(orange, t.paper));
     expect(content.selectionColor, fill.withValues(alpha: 0.4));
   });
+
+  testWidgets('exiting edit keeps the rendered view at the edited section',
+      (tester) async {
+    final content = '${List.generate(30, (i) => '# head $i').join('\n\n')}\n\n'
+        '${List.generate(10, (i) => 'line $i').join('\n\n')}\n\n'
+        '## 房东银行卡\n\n卡号 6222 0000 1111\n\n'
+        '${List.generate(10, (i) => 'tail $i').join('\n\n')}';
+    final modified = content.replaceFirst('1111', '2222');
+    final (state, note) = await seed(tester, content);
+    await tester.pumpWidget(app(state, note));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byWidgetPredicate((w) => w is TextField && w.expands), modified);
+    await tester.pumpAndSettle();
+
+    final editable = tester
+        .stateList<EditableTextState>(find.byType(EditableText))
+        .firstWhere((s) => s.widget.maxLines == null);
+    final editPosition = editable.widget.scrollController!.position;
+    final sectionOffset = modified.indexOf('## 房东银行卡');
+    final rect = editable.renderEditable
+        .getLocalRectForCaret(TextPosition(offset: sectionOffset));
+    editPosition.jumpTo((editPosition.pixels + rect.top)
+        .clamp(0.0, editPosition.maxScrollExtent));
+    await tester.pumpAndSettle();
+    final caret = editable.renderEditable
+        .getLocalRectForCaret(TextPosition(offset: sectionOffset));
+    final fieldTop = tester.getTopLeft(find.byType(TextField).last).dy;
+    final editDy =
+        editable.renderEditable.localToGlobal(caret.topLeft).dy - fieldTop;
+
+    await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+    await tester.pumpAndSettle();
+
+    final renderPosition = renderScroll(tester).controller!.position;
+    expect(renderPosition.pixels,
+        greaterThan(renderPosition.maxScrollExtent * 0.4));
+    final viewportTop =
+        tester.getTopLeft(find.byType(SingleChildScrollView).first).dy;
+    final heading = find.descendant(
+        of: find.byType(MarkdownView), matching: find.text('房东银行卡'));
+    expect(heading, findsOneWidget);
+    final renderDy = tester.getTopLeft(heading).dy - viewportTop;
+    expect(renderDy, moreOrLessEquals(editDy, epsilon: 6));
+    expect(renderDy, greaterThanOrEqualTo(0));
+    expect(renderDy, lessThan(renderPosition.viewportDimension));
+  });
+
+  testWidgets('exiting edit with an active search does not jump back to the match',
+      (tester) async {
+    final content = '${List.generate(30, (i) => '# head $i').join('\n\n')}\n\n'
+        '## 房东银行卡\n\n卡号 6222 0000 1111\n\n'
+        '${List.generate(10, (i) => 'tail $i').join('\n\n')}';
+    final (state, note) = await seed(tester, content);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: Scaffold(
+        body: NoteView(
+          state: state,
+          noteId: note.id,
+          showBack: false,
+          onBack: () {},
+          highlightQuery: 'head 0',
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+
+    final editable = tester
+        .stateList<EditableTextState>(find.byType(EditableText))
+        .firstWhere((s) => s.widget.maxLines == null);
+    final editPosition = editable.widget.scrollController!.position;
+    final sectionOffset = content.indexOf('## 房东银行卡');
+    final rect = editable.renderEditable
+        .getLocalRectForCaret(TextPosition(offset: sectionOffset));
+    editPosition.jumpTo((editPosition.pixels + rect.top)
+        .clamp(0.0, editPosition.maxScrollExtent));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+    await tester.pumpAndSettle();
+
+    final renderPosition = renderScroll(tester).controller!.position;
+    expect(renderPosition.pixels,
+        greaterThan(renderPosition.maxScrollExtent * 0.4));
+    final viewportTop =
+        tester.getTopLeft(find.byType(SingleChildScrollView).first).dy;
+    final heading = find.descendant(
+        of: find.byType(MarkdownView), matching: find.text('房东银行卡'));
+    final renderDy = tester.getTopLeft(heading).dy - viewportTop;
+    expect(renderDy, greaterThanOrEqualTo(0));
+    expect(renderDy, lessThan(renderPosition.viewportDimension));
+  });
+
+  testWidgets('exiting edit falls back to the scroll fraction when no anchor matches',
+      (tester) async {
+    final content = '${List.generate(120, (i) => 'line $i').join('\n\n')}\n\n'
+        '${List.generate(6, (i) => '**粗体$i**').join('\n\n')}\n\n'
+        '${List.generate(10, (i) => 'tail $i').join('\n\n')}';
+    final (state, note) = await seed(tester, content);
+    await tester.pumpWidget(app(state, note));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+
+    final editable = tester
+        .stateList<EditableTextState>(find.byType(EditableText))
+        .firstWhere((s) => s.widget.maxLines == null);
+    final editPosition = editable.widget.scrollController!.position;
+    final rect = editable.renderEditable
+        .getLocalRectForCaret(TextPosition(offset: content.indexOf('**粗体0**')));
+    editPosition.jumpTo((editPosition.pixels + rect.top)
+        .clamp(0.0, editPosition.maxScrollExtent));
+    await tester.pumpAndSettle();
+    final fraction = editPosition.pixels / editPosition.maxScrollExtent;
+    expect(fraction, greaterThan(0.5));
+
+    await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+    await tester.pumpAndSettle();
+
+    final renderPosition = renderScroll(tester).controller!.position;
+    expect(
+        renderPosition.pixels,
+        moreOrLessEquals(fraction * renderPosition.maxScrollExtent,
+            epsilon: renderPosition.maxScrollExtent * 0.15));
+  });
 }

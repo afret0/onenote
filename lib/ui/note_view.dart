@@ -41,6 +41,11 @@ const _noteHeaderActionHeight = 40.0;
 const _navPosSettingKey = 'searchNavPos';
 const _tocVisibleSettingKey = 'tocVisible';
 
+typedef _ExitAnchorLine = ({String snippet, double dy, int sourceOffset});
+
+final RegExp _exitMarkerPattern = RegExp(
+    r'^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,9}[.)]\s+)+');
+
 class NoteView extends StatefulWidget {
   const NoteView({
     super.key,
@@ -96,6 +101,7 @@ class NoteViewState extends State<NoteView> {
   int _matchIndex = 0;
   int _matchCount = 0;
   int? _anchorMatch;
+  List<_ExitAnchorLine>? _exitAnchor;
   bool _replaceOpen = false;
   bool _findOnly = false;
   bool _contentNoKey = false;
@@ -301,6 +307,7 @@ class NoteViewState extends State<NoteView> {
         oldWidget.highlightQuery != widget.highlightQuery) {
       _matchIndex = 0;
       _anchorMatch = null;
+      _exitAnchor = null;
       _scheduleFirstMatch();
     }
   }
@@ -328,6 +335,7 @@ class NoteViewState extends State<NoteView> {
     }
     final i = index.clamp(0, count - 1);
     _anchorMatch = i;
+    _exitAnchor = null;
     setState(() => _matchIndex = i);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_renderScroll.hasClients) {
@@ -351,12 +359,26 @@ class NoteViewState extends State<NoteView> {
   bool _onRenderScrollNotification(ScrollNotification notification) {
     if (notification is UserScrollNotification) {
       _anchorMatch = null;
+      _exitAnchor = null;
     }
     return false;
   }
 
   bool _onRenderMetrics(ScrollMetricsNotification notification) {
-    if (_anchorMatch == null || _editing) {
+    if (_editing) {
+      return false;
+    }
+    final exitAnchor = _exitAnchor;
+    if (exitAnchor != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _editing || !identical(_exitAnchor, exitAnchor)) {
+          return;
+        }
+        _restoreExitAnchor(exitAnchor, 0);
+      });
+      return false;
+    }
+    if (_anchorMatch == null) {
       return false;
     }
     final index = _anchorMatch!;
@@ -472,6 +494,7 @@ class NoteViewState extends State<NoteView> {
       return;
     }
     _anchorMatch = null;
+    _exitAnchor = null;
     final fraction = _renderScroll.hasClients &&
             _renderScroll.position.maxScrollExtent > 0
         ? (_renderScroll.position.pixels /
@@ -738,6 +761,7 @@ class NoteViewState extends State<NoteView> {
 
   void _jumpToTocEntry(MarkdownTocEntry entry) {
     _anchorMatch = null;
+    _exitAnchor = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_renderScroll.hasClients) {
         return;
@@ -775,6 +799,7 @@ class NoteViewState extends State<NoteView> {
 
   void _scrollToTop() {
     _anchorMatch = null;
+    _exitAnchor = null;
     if (!_renderScroll.hasClients) {
       return;
     }
@@ -847,11 +872,157 @@ class NoteViewState extends State<NoteView> {
     if (!mounted) {
       return;
     }
+    final fraction = _editScroll.hasClients &&
+            _editScroll.position.hasContentDimensions &&
+            _editScroll.position.maxScrollExtent > 0
+        ? (_editScroll.position.pixels /
+                _editScroll.position.maxScrollExtent)
+            .clamp(0.0, 1.0)
+        : 0.0;
+    final anchor = _captureExitAnchor();
+    _anchorMatch = null;
+    _pendingFirstMatch = false;
+    _exitAnchor = anchor.isEmpty ? null : anchor;
     setState(() {
       _editing = false;
       _replaceOpen = false;
     });
     _contentController.clearHighlight();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _editing) {
+        return;
+      }
+      _restoreExitAnchor(anchor, fraction);
+    });
+  }
+
+  List<_ExitAnchorLine> _captureExitAnchor() {
+    final ed = _editRender();
+    final field =
+        _editorFieldKey.currentContext?.findRenderObject() as RenderBox?;
+    final text = _contentController.text;
+    if (ed == null ||
+        !ed.hasSize ||
+        field == null ||
+        !field.hasSize ||
+        !_editScroll.hasClients ||
+        !_editScroll.position.hasContentDimensions ||
+        text.isEmpty) {
+      return const [];
+    }
+    final fieldTop = field.localToGlobal(Offset.zero).dy;
+    final edTop = ed.localToGlobal(Offset.zero).dy;
+    final position = _editScroll.position;
+    final limit = position.pixels +
+        math.min(position.viewportDimension, ed.size.height);
+    final lines = <_ExitAnchorLine>[];
+    var lastLineStart = -1;
+    var probe = position.pixels + 1;
+    while (probe < limit && lines.length < 3) {
+      final caret = ed.getPositionForPoint(
+          Offset(edTop + 1, edTop + probe - position.pixels));
+      var lineStart = caret.offset.clamp(0, text.length);
+      while (lineStart > 0 && text[lineStart - 1] != '\n') {
+        lineStart--;
+      }
+      if (lineStart != lastLineStart) {
+        lastLineStart = lineStart;
+        var lineEnd = text.indexOf('\n', lineStart);
+        if (lineEnd < 0) {
+          lineEnd = text.length;
+        }
+        var line = text.substring(lineStart, lineEnd);
+        final markers = _exitMarkerPattern.allMatches(line).toList();
+        if (markers.isNotEmpty) {
+          line = line.substring(markers.last.end);
+        }
+        line = line.trim();
+        if (line.isNotEmpty) {
+          final rect =
+              ed.getLocalRectForCaret(TextPosition(offset: lineStart));
+          final dy = ed.localToGlobal(rect.topLeft).dy - fieldTop;
+          lines.add((
+            snippet: line.length > 48 ? line.substring(0, 48) : line,
+            dy: dy,
+            sourceOffset: lineStart
+          ));
+        }
+      }
+      probe += math.max(8.0, ed.preferredLineHeight);
+    }
+    return lines;
+  }
+
+  void _restoreExitAnchor(List<_ExitAnchorLine> anchor, double fraction) {
+    final viewport =
+        _renderViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null ||
+        !viewport.hasSize ||
+        !_renderScroll.hasClients ||
+        !_renderScroll.position.hasContentDimensions) {
+      _exitAnchor = null;
+      return;
+    }
+    final top = viewport.localToGlobal(Offset.zero).dy;
+    final position = _renderScroll.position;
+    final contentHeight =
+        position.maxScrollExtent + position.viewportDimension;
+    final textLength = math.max(1, _contentController.text.length);
+    final metaObject = _renderMetaKey.currentContext?.findRenderObject();
+    double? bestFor(_ExitAnchorLine line) {
+      final estimate = line.sourceOffset / textLength * contentHeight;
+      double? best;
+      var bestRank = double.infinity;
+      void visit(RenderObject node) {
+        if (node == metaObject) {
+          return;
+        }
+        if (node is RenderParagraph) {
+          if (!node.hasSize) {
+            return;
+          }
+          final plain = node.text.toPlainText();
+          var hit = plain.indexOf(line.snippet);
+          while (hit >= 0) {
+            final caret = node.getOffsetForCaret(
+                TextPosition(offset: hit), Rect.zero);
+            final abs =
+                node.localToGlobal(caret).dy - top + position.pixels;
+            final rank = (abs - estimate).abs();
+            if (rank < bestRank) {
+              bestRank = rank;
+              best = abs;
+            }
+            hit = plain.indexOf(line.snippet, hit + line.snippet.length);
+          }
+          return;
+        }
+        node.visitChildren(visit);
+      }
+
+      visit(viewport);
+      return best;
+    }
+
+    double? target;
+    for (final line in anchor) {
+      final abs = bestFor(line);
+      if (abs != null) {
+        target = (abs - line.dy).clamp(0.0, position.maxScrollExtent);
+        break;
+      }
+    }
+    if (target == null) {
+      _exitAnchor = null;
+      if (anchor.isNotEmpty) {
+        target = fraction * position.maxScrollExtent;
+      }
+    }
+    if (target != null && (target - position.pixels).abs() > 0.5) {
+      position.jumpTo(target);
+    }
+    developer.log(
+        'done, 退出编辑保位, noteId: ${widget.noteId}, 锚点行数: ${anchor.length}, 命中: ${target != null && _exitAnchor != null}, 目标滚动: ${target?.round()}');
   }
 
   void _openFind() {
