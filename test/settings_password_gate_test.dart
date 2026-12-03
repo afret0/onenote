@@ -247,7 +247,7 @@ void main() {
     expect(find.byType(SettingsPage), findsOneWidget);
     await tester.runAsync(() async {
       expect(await state.db.getSetting(BioBinding.appKey(null)),
-          BioBinding.fingerprint(state.appLock!));
+          startsWith('${BioBinding.fingerprint(state.appLock!)}|'));
     });
 
     await tester.tap(find.byIcon(Icons.arrow_back_ios));

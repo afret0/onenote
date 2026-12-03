@@ -6,6 +6,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import 'attachment_store.dart';
+import 'content_cipher.dart';
 
 part 'app_db.g.dart';
 
@@ -65,6 +66,7 @@ class Notes extends Table {
   TextColumn get title => text()();
   TextColumn get content => text()();
   TextColumn get format => text().withDefault(const Constant('markdown'))();
+  TextColumn get assetRefs => text().withDefault(const Constant(''))();
   IntColumn get sortKey => integer().nullable()();
   TextColumn get lock => text().nullable()();
   IntColumn get createAt => integer()();
@@ -80,6 +82,7 @@ class NoteVersions extends Table {
   TextColumn get noteId => text().references(Notes, #id)();
   TextColumn get title => text()();
   TextColumn get content => text()();
+  TextColumn get assetRefs => text().withDefault(const Constant(''))();
   IntColumn get createAt => integer()();
 
   @override
@@ -243,7 +246,7 @@ class AppDb extends _$AppDb {
   static String spaceDbName(String spaceId) => 'onenote_space_$spaceId';
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -292,6 +295,10 @@ class AppDb extends _$AppDb {
           }
           if (from < 7) {
             await _addColumnIfAbsent(m, notes, notes.format);
+          }
+          if (from < 8) {
+            await _addColumnIfAbsent(m, notes, notes.assetRefs);
+            await _addColumnIfAbsent(m, noteVersions, noteVersions.assetRefs);
           }
         },
       );
@@ -425,12 +432,28 @@ class AppDb extends _$AppDb {
     developer.log('done, 笔记本已移动, notebookId: $id, from: $index, to: $target');
   }
 
+  static Set<String> assetKeysOf(String content, String assetRefs) {
+    if (assetRefs.isNotEmpty) {
+      return assetRefs.split(',').where((k) => k.isNotEmpty).toSet();
+    }
+    if (ContentCipher.isEncrypted(content)) {
+      return {};
+    }
+    return AttachmentStore.referencedIds(content);
+  }
+
+  static String encodeAssetKeys(Iterable<String> keys) =>
+      (keys.toList()..sort()).join(',');
+
   Future<Note> createNote(String notebookId,
       {String title = '',
       String content = '',
       String format = noteFormatMarkdown}) async {
     final now = clock();
     final id = _uuid.v4();
+    final refs = ContentCipher.isEncrypted(content)
+        ? ''
+        : encodeAssetKeys(AttachmentStore.referencedIds(content));
     final siblings = await (select(notes)
           ..where((t) => t.notebookId.equals(notebookId)))
         .get();
@@ -448,10 +471,11 @@ class AppDb extends _$AppDb {
         title: title,
         content: content,
         format: Value(format),
+        assetRefs: Value(refs),
         sortKey: Value(sortKey),
         createAt: now,
         updateAt: now));
-    await _insertVersion(id, title, content, now);
+    await _insertVersion(id, title, content, now, assetRefs: refs);
     developer.log(
         'done, 笔记已创建, noteId: $id, notebookId: $notebookId, sortKey: $sortKey, format: $format');
     return getNote(id);
@@ -476,15 +500,22 @@ class AppDb extends _$AppDb {
       (select(notes)..where((t) => t.id.equals(id))).getSingleOrNull();
 
   Future<bool> saveNote(String id, String title, String content,
-      {bool coalesce = true}) async {
+      {bool coalesce = true, String? assetRefs}) async {
     final current = await getNote(id);
     if (current.title == title && current.content == content) {
       developer.log('skip, 内容未变更不记版本, noteId: $id');
       return false;
     }
+    final refs = assetRefs ??
+        (ContentCipher.isEncrypted(content)
+            ? current.assetRefs
+            : encodeAssetKeys(AttachmentStore.referencedIds(content)));
     final now = clock();
     await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
-        title: Value(title), content: Value(content), updateAt: Value(now)));
+        title: Value(title),
+        content: Value(content),
+        assetRefs: Value(refs),
+        updateAt: Value(now)));
     final latest = await (select(noteVersions)
           ..where((t) => t.noteId.equals(id))
           ..orderBy([(t) => OrderingTerm.desc(t.createAt)])
@@ -496,28 +527,54 @@ class AppDb extends _$AppDb {
         now - latest.createAt < versionCoalesceWindowMs) {
       await (update(noteVersions)..where((t) => t.id.equals(latest.id)))
           .write(NoteVersionsCompanion(
-              title: Value(title), content: Value(content)));
+              title: Value(title),
+              content: Value(content),
+              assetRefs: Value(refs)));
       developer.log(
           'hit, 窗口内改动并入上一版不新增, noteId: $id, versionId: ${latest.id}, 距上一版ms: $latestAge, 窗口ms: $versionCoalesceWindowMs');
       return true;
     }
-    final versionId = await _insertVersion(id, title, content, now);
+    final versionId =
+        await _insertVersion(id, title, content, now, assetRefs: refs);
     developer.log(
         'done, 笔记已保存并记新版, noteId: $id, versionId: $versionId, coalesce: $coalesce, 距上一版ms: $latestAge, 窗口ms: $versionCoalesceWindowMs');
     return true;
   }
 
   Future<String> _insertVersion(
-      String noteId, String title, String content, int at) async {
+      String noteId, String title, String content, int at,
+      {String assetRefs = ''}) async {
     final id = _uuid.v4();
     await into(noteVersions).insert(NoteVersionsCompanion.insert(
         id: id,
         noteId: noteId,
         title: title,
         content: content,
+        assetRefs: Value(assetRefs),
         createAt: at));
     return id;
   }
+
+  Future<void> rewriteNoteContent(
+      String id, String content, String assetRefs) async {
+    await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
+        content: Value(content), assetRefs: Value(assetRefs)));
+    developer.log('done, 笔记内容表示已重写(加密/解密不记版本不改时间), noteId: $id, encrypted: ${ContentCipher.isEncrypted(content)}');
+  }
+
+  Future<void> rewriteVersionContent(
+      String id, String content, String assetRefs) async {
+    await (update(noteVersions)..where((t) => t.id.equals(id)))
+        .write(NoteVersionsCompanion(
+            content: Value(content), assetRefs: Value(assetRefs)));
+  }
+
+  Future<List<NoteVersion>> allVersions() => select(noteVersions).get();
+
+  Future<List<Note>> listEncryptedNotes() => (select(notes)
+        ..where((t) => t.deletedAt.isNull())
+        ..where((t) => t.content.like('enc:v1:%')))
+      .get();
 
   Future<void> softDeleteNote(String id) async {
     await (update(notes)..where((t) => t.id.equals(id)))
@@ -633,7 +690,8 @@ class AppDb extends _$AppDb {
       int updateAt,
       int? deletedAt,
       {String? lock,
-      String format = noteFormatMarkdown}) async {
+      String format = noteFormatMarkdown,
+      String assetRefs = ''}) async {
     await transaction(() async {
       await into(notes).insertOnConflictUpdate(NotesCompanion.insert(
           id: id,
@@ -641,12 +699,13 @@ class AppDb extends _$AppDb {
           title: title,
           content: content,
           format: Value(format),
+          assetRefs: Value(assetRefs),
           sortKey: Value(sortKey),
           lock: Value(lock),
           createAt: createAt,
           updateAt: updateAt,
           deletedAt: Value(deletedAt)));
-      await _insertVersion(id, title, content, updateAt);
+      await _insertVersion(id, title, content, updateAt, assetRefs: assetRefs);
     });
     developer.log(
         'done, 远端笔记已应用本地, noteId: $id, updateAt: $updateAt, trashed: ${deletedAt != null}');
@@ -790,17 +849,19 @@ class AppDb extends _$AppDb {
 
   Future<Set<String>> allAttachmentRefs() async {
     final refs = <String>{};
-    final noteRows =
-        await (selectOnly(notes)..addColumns([notes.content])).get();
+    final noteRows = await (selectOnly(notes)
+          ..addColumns([notes.content, notes.assetRefs]))
+        .get();
     for (final row in noteRows) {
-      refs.addAll(AttachmentStore.referencedIds(row.read(notes.content)!));
+      refs.addAll(assetKeysOf(
+          row.read(notes.content)!, row.read(notes.assetRefs) ?? ''));
     }
-    final versionRows =
-        await (selectOnly(noteVersions)..addColumns([noteVersions.content]))
-            .get();
+    final versionRows = await (selectOnly(noteVersions)
+          ..addColumns([noteVersions.content, noteVersions.assetRefs]))
+        .get();
     for (final row in versionRows) {
-      refs.addAll(
-          AttachmentStore.referencedIds(row.read(noteVersions.content)!));
+      refs.addAll(assetKeysOf(row.read(noteVersions.content)!,
+          row.read(noteVersions.assetRefs) ?? ''));
     }
     return refs;
   }
@@ -818,7 +879,9 @@ class AppDb extends _$AppDb {
     final version = await getVersion(versionId);
     developer.log(
         'hit, 恢复历史版本, noteId: $noteId, versionId: $versionId, versionCreateAt: ${version.createAt}');
-    return saveNote(noteId, version.title, version.content, coalesce: false);
+    return saveNote(noteId, version.title, version.content,
+        coalesce: false,
+        assetRefs: version.assetRefs.isEmpty ? null : version.assetRefs);
   }
 
   Future<String?> getSetting(String key) async =>

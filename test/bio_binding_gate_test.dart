@@ -84,12 +84,83 @@ void main() {
     await waitUntil(tester, cond);
   }
 
+  testWidgets('开关关闭时即使已绑定也不出指纹', (tester) async {
+    final fake = useFakeAuth();
+    final (state, nbId) = await seed(tester);
+    await tester.runAsync(() async {
+      await state.setNotebookPassword(nbId, 'nb-pass');
+      await BioBinding.bind(state.db, BioBinding.notebookKey(nbId),
+          state.notebookLock(nbId)!);
+      await state.lockApp();
+    });
+    bool? opened;
+    await pumpHost(tester, state,
+        (context) => unlockNotebookDialog(context, state, nbId), (ok) {
+      opened = ok;
+    });
+    await tester.tap(find.text('打开'));
+    await waitUntil(tester, () => find.text('解锁笔记本').evaluate().isNotEmpty);
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+    });
+    expect(fake.authCalls, 0);
+    expect(find.text('生物识别解锁'), findsNothing);
+    await enterAndWait(tester, 'nb-pass', () => opened != null);
+    expect(opened, isTrue);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await state.lockApp();
+    });
+    await tester.pump();
+  });
+
+  testWidgets('设密码弹窗指纹开关默认关, 打开后随锁保存', (tester) async {
+    NewPasswordInput? result;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => Center(
+            child: TextButton(
+              onPressed: () async {
+                result = await promptNewPassword(context,
+                    title: '设置笔记本密码', showBioToggle: true);
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final toggle = find.byType(CheckboxListTile);
+    expect(toggle, findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+    expect(find.textContaining('无法与密码绑定'), findsNothing);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('无法与密码绑定'), findsOneWidget);
+    expect(find.textContaining('每 3 天需输一次密码'), findsOneWidget);
+    final fields = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await tester.enterText(fields.at(0), 'nb-pass');
+    await tester.enterText(fields.at(1), 'nb-pass');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result, isNotNull);
+    expect(result!.password, 'nb-pass');
+    expect(result!.bioAllowed, isTrue);
+  });
+
   testWidgets('笔记本未绑定不出指纹, 输对一次绑定, 再解锁自动弹, 改密后需重输',
       (tester) async {
     final fake = useFakeAuth();
     final (state, nbId) = await seed(tester);
     await tester.runAsync(() async {
-      await state.setNotebookPassword(nbId, 'nb-pass');
+      await state.setNotebookPassword(nbId, 'nb-pass', bioAllowed: true);
       await state.lockApp();
     });
     bool? opened;
@@ -112,7 +183,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       expect(await state.db.getSetting(BioBinding.notebookKey(nbId)),
-          BioBinding.fingerprint(state.notebookLock(nbId)!));
+          startsWith('${BioBinding.fingerprint(state.notebookLock(nbId)!)}|'));
       await state.lockApp();
     });
 
@@ -124,7 +195,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.runAsync(() async {
-      await state.setNotebookPassword(nbId, 'nb-pass-2');
+      await state.setNotebookPassword(nbId, 'nb-pass-2', bioAllowed: true);
       await state.lockApp();
     });
     opened = null;
@@ -140,7 +211,7 @@ void main() {
     expect(opened, isTrue);
     await tester.runAsync(() async {
       expect(await state.db.getSetting(BioBinding.notebookKey(nbId)),
-          BioBinding.fingerprint(state.notebookLock(nbId)!));
+          startsWith('${BioBinding.fingerprint(state.notebookLock(nbId)!)}|'));
       await state.lockApp();
     });
     await tester.pump();
@@ -153,7 +224,7 @@ void main() {
     await tester.runAsync(() async {
       noteId = (await state.db.createNote(nbId, title: 'n')).id;
       await state.refresh();
-      await state.setNotePassword(noteId, 'note-pass');
+      await state.setNotePassword(noteId, 'note-pass', bioAllowed: true);
       await state.lockApp();
     });
     bool? opened;
@@ -176,7 +247,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       expect(await state.db.getSetting(BioBinding.noteKey(noteId)),
-          BioBinding.fingerprint(state.noteLock(noteId)!));
+          startsWith('${BioBinding.fingerprint(state.noteLock(noteId)!)}|'));
       await state.lockApp();
     });
 

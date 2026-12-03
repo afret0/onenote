@@ -225,7 +225,8 @@ class _LockGateState extends State<LockGate> {
         salt: lock.salt,
         hash: lock.hash,
         updateAt: db.clock(),
-        len: password.length);
+        len: password.length,
+        bioAllowed: lock.bioAllowed);
     await db.setSetting(AppDb.appLockKey, filled.encode());
     if (parent != null) {
       final ref = PrivacySpaceRef.parse(

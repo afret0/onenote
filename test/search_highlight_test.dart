@@ -214,7 +214,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('搜索标题与正文'), findsNothing);
     final field = tester.getRect(find.byType(TextField).first);
-    final icon = tester.getRect(find.byIcon(Icons.search));
+    final icon = tester.getRect(find.byIcon(Icons.search).first);
     expect((icon.center.dx - field.center.dx).abs() < 1, isTrue);
     expect((icon.center.dy - field.center.dy).abs() < 1, isTrue);
   });

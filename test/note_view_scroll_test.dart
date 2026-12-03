@@ -223,7 +223,7 @@ void main() {
     await tester.pumpWidget(app(state, note));
     await tester.pumpAndSettle();
 
-    final editRight = tester.getTopRight(find.byType(OutlinedButton)).dx;
+    final editRight = tester.getTopRight(find.widgetWithIcon(OutlinedButton, Icons.edit_outlined)).dx;
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await tester.pumpAndSettle();
 
@@ -246,7 +246,7 @@ void main() {
     await tester.pumpWidget(app(state, note));
     await tester.pumpAndSettle();
 
-    final editRight = tester.getTopRight(find.byType(OutlinedButton)).dx;
+    final editRight = tester.getTopRight(find.widgetWithIcon(OutlinedButton, Icons.edit_outlined)).dx;
     final controller = renderScroll(tester).controller!;
     controller.jumpTo(controller.position.maxScrollExtent);
     await tester.pumpAndSettle();

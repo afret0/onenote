@@ -5,6 +5,7 @@ import '../data/password_lock.dart';
 
 class BioBinding {
   static const _prefix = 'bioBind:';
+  static const passwordRefreshMs = 3 * 86400000;
 
   static String appKey(String? spaceId) =>
       spaceId == null || spaceId.isEmpty
@@ -24,11 +25,20 @@ class BioBinding {
       return false;
     }
     final saved = await rootDb.getSetting(key);
-    final ok = saved != null && saved == fingerprint(lock);
-    if (!ok) {
-      developer.log('skip, 指纹未绑定该锁或密码已变更, key: $key, hasRecord: ${saved != null}');
+    final parts = (saved ?? '').split('|');
+    if (parts.length < 3 ||
+        '${parts[0]}|${parts[1]}' != fingerprint(lock)) {
+      developer.log(
+          'skip, 指纹未绑定该锁或密码已变更或旧格式待重绑, key: $key, hasRecord: ${saved != null && saved.isNotEmpty}');
+      return false;
     }
-    return ok;
+    final age = rootDb.clock() - (int.tryParse(parts[2]) ?? 0);
+    if (age >= passwordRefreshMs) {
+      developer.log(
+          'skip, 超过3天未输密码强制输一次防遗忘, key: $key, ageMs: $age, 上限ms: $passwordRefreshMs');
+      return false;
+    }
+    return true;
   }
 
   static Future<void> bind(
@@ -36,7 +46,7 @@ class BioBinding {
     if (!lock.active) {
       return;
     }
-    await rootDb.setSetting(key, fingerprint(lock));
+    await rootDb.setSetting(key, '${fingerprint(lock)}|${rootDb.clock()}');
     developer.log('done, 本机输对密码指纹绑定已记录, key: $key');
   }
 

@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart';
 import '../data/app_db.dart';
 import '../data/app_log.dart';
 import '../data/attachment_store.dart';
+import '../data/content_cipher.dart';
 import '../data/password_lock.dart';
+import '../state/content_vault.dart';
 import 'diff3.dart';
 import 'oss_store.dart';
 import 'remote_store.dart';
@@ -41,12 +43,15 @@ class SyncOutcome {
 
 class SyncEngine extends ChangeNotifier {
   SyncEngine(this.db,
-      {AttachmentStore? Function()? attachments, this.storeOverride})
+      {AttachmentStore? Function()? attachments,
+      this.storeOverride,
+      this.vault})
       : _attachments = attachments ?? (() => null);
 
   final AppDb db;
   final AttachmentStore? Function() _attachments;
   final RemoteStore? storeOverride;
+  final ContentVault? vault;
   Future<void> Function()? onMaintenance;
 
   static const manifestFile = 'manifest.json';
@@ -703,7 +708,9 @@ class SyncEngine extends ChangeNotifier {
         await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
             content, entry.sortKey, entry.createAt, entry.updateAt,
             entry.deletedAt,
-            lock: entry.lock, format: entry.format);
+            lock: entry.lock,
+            format: entry.format,
+            assetRefs: AppDb.encodeAssetKeys(entry.assets));
         await db.setSyncState(
             entry.id, AppDb.syncKindNote, {...remoteMeta, 'content': content});
         if (localTomb != null) {
@@ -714,7 +721,7 @@ class SyncEngine extends ChangeNotifier {
         continue;
       }
       final localRefs =
-          AttachmentStore.referencedIds(local.content).toList()..sort();
+          AppDb.assetKeysOf(local.content, local.assetRefs).toList()..sort();
       final localMeta = _localNoteJson(local, localRefs, deviceId, deviceName);
       final fullLocal = {...localMeta, 'content': local.content};
       final baseMeta = base == null ? null : _stripContent(base);
@@ -740,19 +747,61 @@ class SyncEngine extends ChangeNotifier {
         await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
             remoteContent, entry.sortKey, entry.createAt, entry.updateAt,
             entry.deletedAt,
-            lock: entry.lock, format: entry.format);
+            lock: entry.lock,
+            format: entry.format,
+            assetRefs: AppDb.encodeAssetKeys(entry.assets));
         await db.setSyncState(entry.id, AppDb.syncKindNote, fullRemote);
         _stats.changedLocal = true;
         _stats.downloadedNotes++;
         developer.log('done, 笔记拉取远端更新, noteId: ${entry.id}');
         continue;
       }
-      final merge = diff3Merge(
-          base?['content'] as String? ?? '', local.content, remoteContent);
+      var baseText = base?['content'] as String? ?? '';
+      var localText = local.content;
+      var remoteText = remoteContent;
+      String? mergeScope;
+      if (ContentCipher.isEncrypted(baseText) ||
+          ContentCipher.isEncrypted(localText) ||
+          ContentCipher.isEncrypted(remoteText)) {
+        final basePlain = vault?.plainOf(baseText);
+        final localPlain = vault?.plainOf(localText);
+        final remotePlain = vault?.plainOf(remoteText);
+        if (basePlain == null || localPlain == null || remotePlain == null) {
+          await db.setConflict(entry.id, {
+            'remoteMeta': remoteMeta,
+            'remoteContent': remoteContent,
+            'localUpdateAt': local.updateAt,
+            'segments': [
+              {'conflict': true, 'local': localText, 'remote': remoteText},
+            ],
+          });
+          await _downloadAssets(store, remote, entry.assets);
+          _stats.changedLocal = true;
+          developer.log(
+              'hit, 加密笔记缺密钥无法合并保留两份待解锁裁决, noteId: ${entry.id}');
+          continue;
+        }
+        baseText = basePlain;
+        localText = localPlain;
+        remoteText = remotePlain;
+        mergeScope = ContentCipher.scopeOf(local.content) ??
+            ContentCipher.scopeOf(remoteContent);
+      }
+      final merge = diff3Merge(baseText, localText, remoteText);
       final resolvedMeta =
           entry.updateAt >= local.updateAt ? remoteMeta : localMeta;
       if (!merge.hasConflict) {
-        final merged = merge.autoMerged;
+        var merged = merge.autoMerged;
+        var mergedRefs =
+            AppDb.encodeAssetKeys(AttachmentStore.referencedIds(merged));
+        if (mergeScope != null &&
+            vault != null &&
+            vault!.hasKey(mergeScope)) {
+          await vault!.ensureEncryptedAssets(
+              mergeScope, AttachmentStore.referencedIds(merged));
+          merged = vault!.sealContent(merged, mergeScope);
+          mergedRefs = vault!.assetKeysFor(mergeScope, merge.autoMerged);
+        }
         await _downloadAssets(store, remote, entry.assets);
         final mergedUpdateAt = db.clock();
         await db.applyRemoteNote(
@@ -765,12 +814,17 @@ class SyncEngine extends ChangeNotifier {
             mergedUpdateAt,
             resolvedMeta['deletedAt'] as int?,
             lock: resolvedMeta['lock'] as String?,
-            format: resolvedMeta['format'] as String? ?? 'markdown');
-        await db.setSyncState(entry.id, AppDb.syncKindNote, {
+            format: resolvedMeta['format'] as String? ?? 'markdown',
+            assetRefs: mergedRefs);
+        final mergedJson = {
           ...resolvedMeta,
           'updateAt': mergedUpdateAt,
           'content': merged,
-        });
+        }..remove('assets');
+        if (mergedRefs.isNotEmpty) {
+          mergedJson['assets'] = mergedRefs.split(',');
+        }
+        await db.setSyncState(entry.id, AppDb.syncKindNote, mergedJson);
         _stats.changedLocal = true;
         developer.log(
             'done, 笔记双端改动 diff3 自动合并成功待推送, noteId: ${entry.id}, mergedLength: ${merged.length}');
@@ -1011,7 +1065,7 @@ class SyncEngine extends ChangeNotifier {
       return;
     }
     for (final id in ids) {
-      if (await attachments.fileOf(id).exists()) {
+      if (await attachments.keyFileOf(id).exists()) {
         continue;
       }
       final read = await store.read(assetFileOf(id));
@@ -1019,7 +1073,12 @@ class SyncEngine extends ChangeNotifier {
         developer.log('fail, 远端附件文件缺失跳过, assetId: $id');
         continue;
       }
-      await attachments.save(read.object!.bytes, remote.assetNames[id] ?? id);
+      final name = remote.assetNames[id] ?? id;
+      if (id.startsWith(AttachmentStore.encPrefix)) {
+        await attachments.saveRaw(id, read.object!.bytes, name);
+      } else {
+        await attachments.save(read.object!.bytes, name);
+      }
       _stats.downloadedAssets++;
       developer.log(
           'done, 附件已下载, assetId: $id, size: ${read.object!.bytes.length}');
@@ -1097,7 +1156,8 @@ class SyncEngine extends ChangeNotifier {
 
     for (final note in await db.listAllNotes()) {
       _ensureAlive();
-      final refs = AttachmentStore.referencedIds(note.content).toList()..sort();
+      final refs =
+          AppDb.assetKeysOf(note.content, note.assetRefs).toList()..sort();
       referencedAssets.addAll(refs);
       if (conflicts.contains(note.id)) {
         developer.log('skip, 笔记存在未裁决冲突不推送, noteId: ${note.id}');
@@ -1119,7 +1179,7 @@ class SyncEngine extends ChangeNotifier {
         if (merged.assets.contains(assetId)) {
           continue;
         }
-        final bytes = await attachments?.read(assetId);
+        final bytes = await attachments?.readKey(assetId);
         if (bytes == null) {
           developer.log(
               'skip, 本地附件缺失无法上传, noteId: ${note.id}, assetId: $assetId');
@@ -1128,7 +1188,7 @@ class SyncEngine extends ChangeNotifier {
         await store.write(assetFileOf(assetId), bytes);
         merged.assets.add(assetId);
         _stats.uploadedAssets++;
-        final name = await attachments?.nameOf(assetId);
+        final name = await attachments?.nameOfKey(assetId);
         if (name != null && name.isNotEmpty) {
           merged.assetNames[assetId] = name;
         }
@@ -1210,6 +1270,13 @@ class SyncEngine extends ChangeNotifier {
     return _PushResult(raw: raw, etag: etag);
   }
 
+  String? _plainForMerge(String text) {
+    if (!ContentCipher.isEncrypted(text)) {
+      return text;
+    }
+    return vault?.plainOf(text);
+  }
+
   Future<void> resolveConflict(String noteId, List<bool> pickLocal) async {
     final payload = await db.getConflict(noteId);
     if (payload == null) {
@@ -1220,10 +1287,25 @@ class SyncEngine extends ChangeNotifier {
     for (final raw in (payload['segments'] as List)) {
       final segment = raw as Map<String, dynamic>;
       if (segment['conflict'] == true) {
-        segments.add(Diff3Segment.conflict(segment['local'] as String? ?? '',
-            segment['remote'] as String? ?? ''));
+        final localPlain =
+            _plainForMerge(segment['local'] as String? ?? '');
+        final remotePlain =
+            _plainForMerge(segment['remote'] as String? ?? '');
+        if (localPlain == null || remotePlain == null) {
+          developer.log(
+              'skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
+          return;
+        }
+        segments.add(Diff3Segment.conflict(localPlain, remotePlain));
       } else {
-        segments.add(Diff3Segment.stable(segment['text'] as String? ?? ''));
+        final stablePlain =
+            _plainForMerge(segment['text'] as String? ?? '');
+        if (stablePlain == null) {
+          developer.log(
+              'skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
+          return;
+        }
+        segments.add(Diff3Segment.stable(stablePlain));
       }
     }
     final merged = Diff3Result(segments).mergedWith(pickLocal);
@@ -1237,8 +1319,33 @@ class SyncEngine extends ChangeNotifier {
           await db.getSetting(AppDb.syncManifestCacheKey) ?? '{}');
       await _downloadAssets(store, manifest, remoteAssets);
     }
-    await db.saveNote(noteId, (await db.getNote(noteId)).title, merged,
-        coalesce: false);
+    final note = await db.getNote(noteId);
+    var stored = merged;
+    String? storedRefs;
+    final noteLock = PasswordLock.parse(note.lock);
+    String? scope;
+    if (noteLock != null && noteLock.active) {
+      scope = ContentCipher.noteScope(noteId);
+    } else {
+      final notebook = await db.findNotebook(note.notebookId);
+      final notebookLock = PasswordLock.parse(notebook?.lock);
+      if (notebookLock != null && notebookLock.active) {
+        scope = ContentCipher.notebookScope(note.notebookId);
+      }
+    }
+    if (scope != null && vault != null && vault!.hasKey(scope)) {
+      await vault!
+          .ensureEncryptedAssets(scope, AttachmentStore.referencedIds(merged));
+      stored = vault!.sealContent(merged, scope);
+      storedRefs = vault!.assetKeysFor(scope, merged);
+    }
+    await db.saveNote(noteId, note.title, stored,
+        coalesce: false, assetRefs: storedRefs);
+    final remoteContent = payload['remoteContent'] as String?;
+    if (remoteContent != null) {
+      await db.setSyncState(noteId, AppDb.syncKindNote,
+          {...remoteMeta, 'content': remoteContent});
+    }
     await db.removeConflict(noteId);
     conflictIds = await db.conflictNoteIds();
     _safeNotify();
@@ -1283,7 +1390,9 @@ class SyncEngine extends ChangeNotifier {
         await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
             content, entry.sortKey, entry.createAt, entry.updateAt,
             entry.deletedAt,
-            lock: entry.lock, format: entry.format);
+            lock: entry.lock,
+            format: entry.format,
+            assetRefs: AppDb.encodeAssetKeys(entry.assets));
         await db.setSyncState(entry.id, AppDb.syncKindNote,
             {...entry.toJson(), 'content': content});
       }

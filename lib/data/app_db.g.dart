@@ -510,6 +510,18 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     requiredDuringInsert: false,
     defaultValue: const Constant('markdown'),
   );
+  static const VerificationMeta _assetRefsMeta = const VerificationMeta(
+    'assetRefs',
+  );
+  @override
+  late final GeneratedColumn<String> assetRefs = GeneratedColumn<String>(
+    'asset_refs',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _sortKeyMeta = const VerificationMeta(
     'sortKey',
   );
@@ -570,6 +582,7 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     title,
     content,
     format,
+    assetRefs,
     sortKey,
     lock,
     createAt,
@@ -621,6 +634,12 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
       context.handle(
         _formatMeta,
         format.isAcceptableOrUnknown(data['format']!, _formatMeta),
+      );
+    }
+    if (data.containsKey('asset_refs')) {
+      context.handle(
+        _assetRefsMeta,
+        assetRefs.isAcceptableOrUnknown(data['asset_refs']!, _assetRefsMeta),
       );
     }
     if (data.containsKey('sort_key')) {
@@ -686,6 +705,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         DriftSqlType.string,
         data['${effectivePrefix}format'],
       )!,
+      assetRefs: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}asset_refs'],
+      )!,
       sortKey: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}sort_key'],
@@ -721,6 +744,7 @@ class Note extends DataClass implements Insertable<Note> {
   final String title;
   final String content;
   final String format;
+  final String assetRefs;
   final int? sortKey;
   final String? lock;
   final int createAt;
@@ -732,6 +756,7 @@ class Note extends DataClass implements Insertable<Note> {
     required this.title,
     required this.content,
     required this.format,
+    required this.assetRefs,
     this.sortKey,
     this.lock,
     required this.createAt,
@@ -746,6 +771,7 @@ class Note extends DataClass implements Insertable<Note> {
     map['title'] = Variable<String>(title);
     map['content'] = Variable<String>(content);
     map['format'] = Variable<String>(format);
+    map['asset_refs'] = Variable<String>(assetRefs);
     if (!nullToAbsent || sortKey != null) {
       map['sort_key'] = Variable<int>(sortKey);
     }
@@ -767,6 +793,7 @@ class Note extends DataClass implements Insertable<Note> {
       title: Value(title),
       content: Value(content),
       format: Value(format),
+      assetRefs: Value(assetRefs),
       sortKey: sortKey == null && nullToAbsent
           ? const Value.absent()
           : Value(sortKey),
@@ -790,6 +817,7 @@ class Note extends DataClass implements Insertable<Note> {
       title: serializer.fromJson<String>(json['title']),
       content: serializer.fromJson<String>(json['content']),
       format: serializer.fromJson<String>(json['format']),
+      assetRefs: serializer.fromJson<String>(json['assetRefs']),
       sortKey: serializer.fromJson<int?>(json['sortKey']),
       lock: serializer.fromJson<String?>(json['lock']),
       createAt: serializer.fromJson<int>(json['createAt']),
@@ -806,6 +834,7 @@ class Note extends DataClass implements Insertable<Note> {
       'title': serializer.toJson<String>(title),
       'content': serializer.toJson<String>(content),
       'format': serializer.toJson<String>(format),
+      'assetRefs': serializer.toJson<String>(assetRefs),
       'sortKey': serializer.toJson<int?>(sortKey),
       'lock': serializer.toJson<String?>(lock),
       'createAt': serializer.toJson<int>(createAt),
@@ -820,6 +849,7 @@ class Note extends DataClass implements Insertable<Note> {
     String? title,
     String? content,
     String? format,
+    String? assetRefs,
     Value<int?> sortKey = const Value.absent(),
     Value<String?> lock = const Value.absent(),
     int? createAt,
@@ -831,6 +861,7 @@ class Note extends DataClass implements Insertable<Note> {
     title: title ?? this.title,
     content: content ?? this.content,
     format: format ?? this.format,
+    assetRefs: assetRefs ?? this.assetRefs,
     sortKey: sortKey.present ? sortKey.value : this.sortKey,
     lock: lock.present ? lock.value : this.lock,
     createAt: createAt ?? this.createAt,
@@ -846,6 +877,7 @@ class Note extends DataClass implements Insertable<Note> {
       title: data.title.present ? data.title.value : this.title,
       content: data.content.present ? data.content.value : this.content,
       format: data.format.present ? data.format.value : this.format,
+      assetRefs: data.assetRefs.present ? data.assetRefs.value : this.assetRefs,
       sortKey: data.sortKey.present ? data.sortKey.value : this.sortKey,
       lock: data.lock.present ? data.lock.value : this.lock,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
@@ -862,6 +894,7 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('title: $title, ')
           ..write('content: $content, ')
           ..write('format: $format, ')
+          ..write('assetRefs: $assetRefs, ')
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
@@ -878,6 +911,7 @@ class Note extends DataClass implements Insertable<Note> {
     title,
     content,
     format,
+    assetRefs,
     sortKey,
     lock,
     createAt,
@@ -893,6 +927,7 @@ class Note extends DataClass implements Insertable<Note> {
           other.title == this.title &&
           other.content == this.content &&
           other.format == this.format &&
+          other.assetRefs == this.assetRefs &&
           other.sortKey == this.sortKey &&
           other.lock == this.lock &&
           other.createAt == this.createAt &&
@@ -906,6 +941,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<String> title;
   final Value<String> content;
   final Value<String> format;
+  final Value<String> assetRefs;
   final Value<int?> sortKey;
   final Value<String?> lock;
   final Value<int> createAt;
@@ -918,6 +954,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.title = const Value.absent(),
     this.content = const Value.absent(),
     this.format = const Value.absent(),
+    this.assetRefs = const Value.absent(),
     this.sortKey = const Value.absent(),
     this.lock = const Value.absent(),
     this.createAt = const Value.absent(),
@@ -931,6 +968,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     required String title,
     required String content,
     this.format = const Value.absent(),
+    this.assetRefs = const Value.absent(),
     this.sortKey = const Value.absent(),
     this.lock = const Value.absent(),
     required int createAt,
@@ -949,6 +987,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<String>? title,
     Expression<String>? content,
     Expression<String>? format,
+    Expression<String>? assetRefs,
     Expression<int>? sortKey,
     Expression<String>? lock,
     Expression<int>? createAt,
@@ -962,6 +1001,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (title != null) 'title': title,
       if (content != null) 'content': content,
       if (format != null) 'format': format,
+      if (assetRefs != null) 'asset_refs': assetRefs,
       if (sortKey != null) 'sort_key': sortKey,
       if (lock != null) 'lock': lock,
       if (createAt != null) 'create_at': createAt,
@@ -977,6 +1017,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Value<String>? title,
     Value<String>? content,
     Value<String>? format,
+    Value<String>? assetRefs,
     Value<int?>? sortKey,
     Value<String?>? lock,
     Value<int>? createAt,
@@ -990,6 +1031,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       title: title ?? this.title,
       content: content ?? this.content,
       format: format ?? this.format,
+      assetRefs: assetRefs ?? this.assetRefs,
       sortKey: sortKey ?? this.sortKey,
       lock: lock ?? this.lock,
       createAt: createAt ?? this.createAt,
@@ -1016,6 +1058,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     }
     if (format.present) {
       map['format'] = Variable<String>(format.value);
+    }
+    if (assetRefs.present) {
+      map['asset_refs'] = Variable<String>(assetRefs.value);
     }
     if (sortKey.present) {
       map['sort_key'] = Variable<int>(sortKey.value);
@@ -1046,6 +1091,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('title: $title, ')
           ..write('content: $content, ')
           ..write('format: $format, ')
+          ..write('assetRefs: $assetRefs, ')
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
@@ -1104,6 +1150,18 @@ class $NoteVersionsTable extends NoteVersions
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _assetRefsMeta = const VerificationMeta(
+    'assetRefs',
+  );
+  @override
+  late final GeneratedColumn<String> assetRefs = GeneratedColumn<String>(
+    'asset_refs',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _createAtMeta = const VerificationMeta(
     'createAt',
   );
@@ -1116,7 +1174,14 @@ class $NoteVersionsTable extends NoteVersions
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [id, noteId, title, content, createAt];
+  List<GeneratedColumn> get $columns => [
+    id,
+    noteId,
+    title,
+    content,
+    assetRefs,
+    createAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1158,6 +1223,12 @@ class $NoteVersionsTable extends NoteVersions
     } else if (isInserting) {
       context.missing(_contentMeta);
     }
+    if (data.containsKey('asset_refs')) {
+      context.handle(
+        _assetRefsMeta,
+        assetRefs.isAcceptableOrUnknown(data['asset_refs']!, _assetRefsMeta),
+      );
+    }
     if (data.containsKey('create_at')) {
       context.handle(
         _createAtMeta,
@@ -1191,6 +1262,10 @@ class $NoteVersionsTable extends NoteVersions
         DriftSqlType.string,
         data['${effectivePrefix}content'],
       )!,
+      assetRefs: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}asset_refs'],
+      )!,
       createAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}create_at'],
@@ -1209,12 +1284,14 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
   final String noteId;
   final String title;
   final String content;
+  final String assetRefs;
   final int createAt;
   const NoteVersion({
     required this.id,
     required this.noteId,
     required this.title,
     required this.content,
+    required this.assetRefs,
     required this.createAt,
   });
   @override
@@ -1224,6 +1301,7 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
     map['note_id'] = Variable<String>(noteId);
     map['title'] = Variable<String>(title);
     map['content'] = Variable<String>(content);
+    map['asset_refs'] = Variable<String>(assetRefs);
     map['create_at'] = Variable<int>(createAt);
     return map;
   }
@@ -1234,6 +1312,7 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
       noteId: Value(noteId),
       title: Value(title),
       content: Value(content),
+      assetRefs: Value(assetRefs),
       createAt: Value(createAt),
     );
   }
@@ -1248,6 +1327,7 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
       noteId: serializer.fromJson<String>(json['noteId']),
       title: serializer.fromJson<String>(json['title']),
       content: serializer.fromJson<String>(json['content']),
+      assetRefs: serializer.fromJson<String>(json['assetRefs']),
       createAt: serializer.fromJson<int>(json['createAt']),
     );
   }
@@ -1259,6 +1339,7 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
       'noteId': serializer.toJson<String>(noteId),
       'title': serializer.toJson<String>(title),
       'content': serializer.toJson<String>(content),
+      'assetRefs': serializer.toJson<String>(assetRefs),
       'createAt': serializer.toJson<int>(createAt),
     };
   }
@@ -1268,12 +1349,14 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
     String? noteId,
     String? title,
     String? content,
+    String? assetRefs,
     int? createAt,
   }) => NoteVersion(
     id: id ?? this.id,
     noteId: noteId ?? this.noteId,
     title: title ?? this.title,
     content: content ?? this.content,
+    assetRefs: assetRefs ?? this.assetRefs,
     createAt: createAt ?? this.createAt,
   );
   NoteVersion copyWithCompanion(NoteVersionsCompanion data) {
@@ -1282,6 +1365,7 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
       noteId: data.noteId.present ? data.noteId.value : this.noteId,
       title: data.title.present ? data.title.value : this.title,
       content: data.content.present ? data.content.value : this.content,
+      assetRefs: data.assetRefs.present ? data.assetRefs.value : this.assetRefs,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
     );
   }
@@ -1293,13 +1377,15 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
           ..write('noteId: $noteId, ')
           ..write('title: $title, ')
           ..write('content: $content, ')
+          ..write('assetRefs: $assetRefs, ')
           ..write('createAt: $createAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, noteId, title, content, createAt);
+  int get hashCode =>
+      Object.hash(id, noteId, title, content, assetRefs, createAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1308,6 +1394,7 @@ class NoteVersion extends DataClass implements Insertable<NoteVersion> {
           other.noteId == this.noteId &&
           other.title == this.title &&
           other.content == this.content &&
+          other.assetRefs == this.assetRefs &&
           other.createAt == this.createAt);
 }
 
@@ -1316,6 +1403,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
   final Value<String> noteId;
   final Value<String> title;
   final Value<String> content;
+  final Value<String> assetRefs;
   final Value<int> createAt;
   final Value<int> rowid;
   const NoteVersionsCompanion({
@@ -1323,6 +1411,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
     this.noteId = const Value.absent(),
     this.title = const Value.absent(),
     this.content = const Value.absent(),
+    this.assetRefs = const Value.absent(),
     this.createAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1331,6 +1420,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
     required String noteId,
     required String title,
     required String content,
+    this.assetRefs = const Value.absent(),
     required int createAt,
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -1343,6 +1433,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
     Expression<String>? noteId,
     Expression<String>? title,
     Expression<String>? content,
+    Expression<String>? assetRefs,
     Expression<int>? createAt,
     Expression<int>? rowid,
   }) {
@@ -1351,6 +1442,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
       if (noteId != null) 'note_id': noteId,
       if (title != null) 'title': title,
       if (content != null) 'content': content,
+      if (assetRefs != null) 'asset_refs': assetRefs,
       if (createAt != null) 'create_at': createAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1361,6 +1453,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
     Value<String>? noteId,
     Value<String>? title,
     Value<String>? content,
+    Value<String>? assetRefs,
     Value<int>? createAt,
     Value<int>? rowid,
   }) {
@@ -1369,6 +1462,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
       noteId: noteId ?? this.noteId,
       title: title ?? this.title,
       content: content ?? this.content,
+      assetRefs: assetRefs ?? this.assetRefs,
       createAt: createAt ?? this.createAt,
       rowid: rowid ?? this.rowid,
     );
@@ -1389,6 +1483,9 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
     if (content.present) {
       map['content'] = Variable<String>(content.value);
     }
+    if (assetRefs.present) {
+      map['asset_refs'] = Variable<String>(assetRefs.value);
+    }
     if (createAt.present) {
       map['create_at'] = Variable<int>(createAt.value);
     }
@@ -1405,6 +1502,7 @@ class NoteVersionsCompanion extends UpdateCompanion<NoteVersion> {
           ..write('noteId: $noteId, ')
           ..write('title: $title, ')
           ..write('content: $content, ')
+          ..write('assetRefs: $assetRefs, ')
           ..write('createAt: $createAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -2811,6 +2909,7 @@ typedef $$NotesTableCreateCompanionBuilder = NotesCompanion Function({
   required String title,
   required String content,
   Value<String> format,
+  Value<String> assetRefs,
   Value<int?> sortKey,
   Value<String?> lock,
   required int createAt,
@@ -2824,6 +2923,7 @@ typedef $$NotesTableUpdateCompanionBuilder = NotesCompanion Function({
   Value<String> title,
   Value<String> content,
   Value<String> format,
+  Value<String> assetRefs,
   Value<int?> sortKey,
   Value<String?> lock,
   Value<int> createAt,
@@ -2897,6 +2997,11 @@ class $$NotesTableFilterComposer extends Composer<_$AppDb, $NotesTable> {
 
   ColumnFilters<String> get format => $composableBuilder(
     column: $table.format,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get assetRefs => $composableBuilder(
+    column: $table.assetRefs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3002,6 +3107,11 @@ class $$NotesTableOrderingComposer extends Composer<_$AppDb, $NotesTable> {
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get assetRefs => $composableBuilder(
+    column: $table.assetRefs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get sortKey => $composableBuilder(
     column: $table.sortKey,
     builder: (column) => ColumnOrderings(column),
@@ -3070,6 +3180,9 @@ class $$NotesTableAnnotationComposer extends Composer<_$AppDb, $NotesTable> {
 
   GeneratedColumn<String> get format =>
       $composableBuilder(column: $table.format, builder: (column) => column);
+
+  GeneratedColumn<String> get assetRefs =>
+      $composableBuilder(column: $table.assetRefs, builder: (column) => column);
 
   GeneratedColumn<int> get sortKey =>
       $composableBuilder(column: $table.sortKey, builder: (column) => column);
@@ -3168,6 +3281,7 @@ class $$NotesTableTableManager
                 Value<String> title = const Value.absent(),
                 Value<String> content = const Value.absent(),
                 Value<String> format = const Value.absent(),
+                Value<String> assetRefs = const Value.absent(),
                 Value<int?> sortKey = const Value.absent(),
                 Value<String?> lock = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
@@ -3180,6 +3294,7 @@ class $$NotesTableTableManager
                 title: title,
                 content: content,
                 format: format,
+                assetRefs: assetRefs,
                 sortKey: sortKey,
                 lock: lock,
                 createAt: createAt,
@@ -3194,6 +3309,7 @@ class $$NotesTableTableManager
                 required String title,
                 required String content,
                 Value<String> format = const Value.absent(),
+                Value<String> assetRefs = const Value.absent(),
                 Value<int?> sortKey = const Value.absent(),
                 Value<String?> lock = const Value.absent(),
                 required int createAt,
@@ -3206,6 +3322,7 @@ class $$NotesTableTableManager
                 title: title,
                 content: content,
                 format: format,
+                assetRefs: assetRefs,
                 sortKey: sortKey,
                 lock: lock,
                 createAt: createAt,
@@ -3308,6 +3425,7 @@ typedef $$NoteVersionsTableCreateCompanionBuilder =
       required String noteId,
       required String title,
       required String content,
+      Value<String> assetRefs,
       required int createAt,
       Value<int> rowid,
     });
@@ -3317,6 +3435,7 @@ typedef $$NoteVersionsTableUpdateCompanionBuilder =
       Value<String> noteId,
       Value<String> title,
       Value<String> content,
+      Value<String> assetRefs,
       Value<int> createAt,
       Value<int> rowid,
     });
@@ -3364,6 +3483,11 @@ class $$NoteVersionsTableFilterComposer
 
   ColumnFilters<String> get content => $composableBuilder(
     column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get assetRefs => $composableBuilder(
+    column: $table.assetRefs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3420,6 +3544,11 @@ class $$NoteVersionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get assetRefs => $composableBuilder(
+    column: $table.assetRefs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get createAt => $composableBuilder(
     column: $table.createAt,
     builder: (column) => ColumnOrderings(column),
@@ -3466,6 +3595,9 @@ class $$NoteVersionsTableAnnotationComposer
 
   GeneratedColumn<String> get content =>
       $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get assetRefs =>
+      $composableBuilder(column: $table.assetRefs, builder: (column) => column);
 
   GeneratedColumn<int> get createAt =>
       $composableBuilder(column: $table.createAt, builder: (column) => column);
@@ -3526,6 +3658,7 @@ class $$NoteVersionsTableTableManager
                 Value<String> noteId = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> content = const Value.absent(),
+                Value<String> assetRefs = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NoteVersionsCompanion(
@@ -3533,6 +3666,7 @@ class $$NoteVersionsTableTableManager
                 noteId: noteId,
                 title: title,
                 content: content,
+                assetRefs: assetRefs,
                 createAt: createAt,
                 rowid: rowid,
               ),
@@ -3542,6 +3676,7 @@ class $$NoteVersionsTableTableManager
                 required String noteId,
                 required String title,
                 required String content,
+                Value<String> assetRefs = const Value.absent(),
                 required int createAt,
                 Value<int> rowid = const Value.absent(),
               }) => NoteVersionsCompanion.insert(
@@ -3549,6 +3684,7 @@ class $$NoteVersionsTableTableManager
                 noteId: noteId,
                 title: title,
                 content: content,
+                assetRefs: assetRefs,
                 createAt: createAt,
                 rowid: rowid,
               ),

@@ -59,6 +59,39 @@ void main() {
       expect(await BioBinding.bound(db, BioBinding.appKey(null), lock), isFalse);
     });
 
+    test('3天未输密码强制输一次, 再输对后恢复指纹', () async {
+      final lock = PasswordLock.create('p', now);
+      final key = BioBinding.appKey(null);
+      await BioBinding.bind(db, key, lock);
+      now += BioBinding.passwordRefreshMs - 1;
+      expect(await BioBinding.bound(db, key, lock), isTrue);
+      now += 1;
+      expect(await BioBinding.bound(db, key, lock), isFalse);
+      await BioBinding.bind(db, key, lock);
+      expect(await BioBinding.bound(db, key, lock), isTrue);
+    });
+
+    test('旧格式绑定无时间戳视为过期强制输一次', () async {
+      final lock = PasswordLock.create('p', now);
+      final key = BioBinding.appKey(null);
+      await db.setSetting(key, BioBinding.fingerprint(lock));
+      expect(await BioBinding.bound(db, key, lock), isFalse);
+      await BioBinding.bind(db, key, lock);
+      expect(await BioBinding.bound(db, key, lock), isTrue);
+    });
+
+    test('bioAllowed 随锁编码往返, 缺省视为不允许', () {
+      final off = PasswordLock.create('p', now);
+      expect(off.bioAllowed, isFalse);
+      expect(PasswordLock.parse(off.encode())!.bioAllowed, isFalse);
+      final on = PasswordLock.create('p', now, bioAllowed: true);
+      expect(PasswordLock.parse(on.encode())!.bioAllowed, isTrue);
+      expect(
+          PasswordLock.fromJson({'salt': 'x', 'hash': 'y', 'updateAt': 1})
+              .bioAllowed,
+          isFalse);
+    });
+
     test('设置笔记本密码不自动绑定, 改密与移除清除绑定', () async {
       final nb = await db.createNotebook('work');
       final key = BioBinding.notebookKey(nb.id);
@@ -71,8 +104,10 @@ void main() {
       await BioBinding.bind(db, key, lock1);
       expect(await BioBinding.bound(db, key, lock1), isTrue);
       now += 1000;
-      await state.setNotebookPassword(nb.id, 'p2');
+      await state.setNotebookPassword(nb.id, 'p2', bioAllowed: true);
       final lock2 = state.notebookLock(nb.id)!;
+      expect(lock1.bioAllowed, isFalse);
+      expect(lock2.bioAllowed, isTrue);
       expect(await db.getSetting(key), '');
       expect(await BioBinding.bound(db, key, lock2), isFalse);
 

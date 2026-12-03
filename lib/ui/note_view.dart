@@ -18,7 +18,10 @@ import 'package:pasteboard/pasteboard.dart';
 import '../data/app_db.dart';
 import '../data/attachment_refs.dart';
 import '../data/attachment_store.dart';
+import '../data/content_cipher.dart';
 import '../data/markdown_tasks.dart';
+import '../data/password_lock.dart';
+import '../lock/bio_binding.dart';
 import '../state/app_state.dart';
 import '../window_setup.dart';
 import 'attachment_viewer.dart';
@@ -45,6 +48,7 @@ class NoteView extends StatefulWidget {
     required this.showBack,
     required this.onBack,
     this.highlightQuery,
+    this.onHomeFocus,
   });
 
   final AppState state;
@@ -52,6 +56,7 @@ class NoteView extends StatefulWidget {
   final bool showBack;
   final VoidCallback onBack;
   final String? highlightQuery;
+  final VoidCallback? onHomeFocus;
 
   @override
   State<NoteView> createState() => NoteViewState();
@@ -89,6 +94,11 @@ class NoteViewState extends State<NoteView> {
   int? _anchorMatch;
   bool _replaceOpen = false;
   bool _findOnly = false;
+  bool _contentNoKey = false;
+  bool _noteSearchOpen = false;
+  String _noteQuery = '';
+  final TextEditingController _noteSearchController = TextEditingController();
+  final FocusNode _noteSearchFocus = FocusNode();
   final TextEditingController _findController = TextEditingController();
   final TextEditingController _replaceController = TextEditingController();
   final FocusNode _findFocus = FocusNode();
@@ -202,18 +212,65 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _load({bool jumpToFirstMatch = true}) async {
-    final note = await state.db.getNote(widget.noteId);
-    if (!mounted) {
+    final note = await state.noteForView(widget.noteId);
+    if (!mounted || note == null) {
       return;
     }
+    final noKey = ContentCipher.isEncrypted(note.content) &&
+        !state.canViewNoteContent(note);
     setState(() {
       _note = note;
+      _contentNoKey = noKey;
       _titleController.text = note.title;
-      _contentController.text = note.content;
+      _contentController.text = noKey ? '' : note.content;
     });
     if (jumpToFirstMatch) {
       _scheduleFirstMatch();
     }
+  }
+
+  Future<void> _unlockContent() async {
+    final note = _note;
+    if (note == null) {
+      return;
+    }
+    final ownLock = PasswordLock.parse(note.lock);
+    final notebookLock = state.notebookLock(note.notebookId);
+    final String scope;
+    final PasswordLock? lock;
+    if (ownLock != null && ownLock.active) {
+      scope = ContentCipher.noteScope(note.id);
+      lock = ownLock;
+    } else if (notebookLock != null && notebookLock.active) {
+      scope = ContentCipher.notebookScope(note.notebookId);
+      lock = notebookLock;
+    } else {
+      developer.log('skip, 密文无对应有效锁无法解锁, noteId: ${note.id}');
+      return;
+    }
+    final password = await promptPassword(
+      context,
+      title: '解锁正文',
+      subtitle: '本篇正文已加密，输入密码后本次运行内可查看',
+      attempts: state.attempts,
+      lock: lock,
+    );
+    if (password == null || !mounted) {
+      return;
+    }
+    await BioBinding.bind(
+        state.globalDb,
+        ownLock != null && ownLock.active
+            ? BioBinding.noteKey(note.id)
+            : BioBinding.notebookKey(note.notebookId),
+        lock);
+    await state.rememberContentKey(scope, password, lock);
+    if (ownLock != null && ownLock.active) {
+      state.grantNoteUnlock(note.id);
+    } else {
+      state.grantNotebookUnlock(note.notebookId);
+    }
+    await _load();
   }
 
   @override
@@ -228,7 +285,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   void _scheduleFirstMatch() {
-    if ((widget.highlightQuery ?? '').isEmpty) {
+    if ((_effectiveHighlightQuery ?? '').isEmpty) {
       _pendingFirstMatch = false;
       _anchorMatch = null;
       return;
@@ -315,6 +372,8 @@ class NoteViewState extends State<NoteView> {
     _contentController.dispose();
     _findController.dispose();
     _replaceController.dispose();
+    _noteSearchController.dispose();
+    _noteSearchFocus.dispose();
     _findFocus.dispose();
     _contentFocus.dispose();
     _renderScroll.dispose();
@@ -333,26 +392,36 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _reloadNote() async {
-    final fresh = await state.db.getNote(widget.noteId);
-    if (!mounted) {
+    final fresh = await state.noteForView(widget.noteId);
+    if (!mounted || fresh == null) {
       return;
     }
+    final noKey = ContentCipher.isEncrypted(fresh.content) &&
+        !state.canViewNoteContent(fresh);
     final current = _note;
     if (current != null &&
         current.title == fresh.title &&
         current.content == fresh.content &&
         current.updateAt == fresh.updateAt &&
-        current.notebookId == fresh.notebookId) {
+        current.notebookId == fresh.notebookId &&
+        _contentNoKey == noKey) {
       return;
     }
     setState(() {
       _note = fresh;
+      _contentNoKey = noKey;
       _titleController.text = fresh.title;
-      _contentController.text = fresh.content;
+      _contentController.text = noKey ? '' : fresh.content;
     });
   }
 
   Future<void> _enterEdit() async {
+    if (_contentNoKey) {
+      await _unlockContent();
+      if (!mounted || _contentNoKey) {
+        return;
+      }
+    }
     final outcome = await state.syncNow('edit');
     if (outcome.error != null) {
       developer.log(
@@ -629,7 +698,7 @@ class NoteViewState extends State<NoteView> {
     if (!mounted) {
       return;
     }
-    final fresh = await state.db.findNote(note.id);
+    final fresh = await state.noteForView(note.id);
     if (!mounted || fresh == null) {
       return;
     }
@@ -1139,7 +1208,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _openAttachment(String id) async {
-    final store = state.attachments;
+    final store = state.attachmentsFor(widget.noteId);
     if (store == null) {
       return;
     }
@@ -1156,7 +1225,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _openPdfViewer(String id, int ordinal) async {
-    final store = state.attachments;
+    final store = state.attachmentsFor(widget.noteId);
     if (store == null) {
       return;
     }
@@ -1193,7 +1262,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _openImageViewer(String id, int ordinal, Uint8List bytes) async {
-    final store = state.attachments;
+    final store = state.attachmentsFor(widget.noteId);
     if (store == null) {
       return;
     }
@@ -1232,7 +1301,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<String?> _attachmentAction(String action, String id, int ordinal) async {
-    final store = state.attachments;
+    final store = state.attachmentsFor(widget.noteId);
     if (store == null) {
       return null;
     }
@@ -1538,7 +1607,8 @@ class NoteViewState extends State<NoteView> {
                               const EdgeInsets.symmetric(horizontal: spaceSm),
                           child: HighlightText(
                             text: noteDisplayTitle(note),
-                            needle: _editing ? null : widget.highlightQuery,
+                            needle:
+                                _editing ? null : _effectiveHighlightQuery,
                             maxLines: 1,
                             style: _titleStyle(context),
                           ),
@@ -1595,21 +1665,26 @@ class NoteViewState extends State<NoteView> {
                                         spaceLg, 0, spaceLg, spaceLg),
                                     child: _metaRow(note),
                                   ),
-                                  MarkdownView(
-                                    content: note.content,
-                                    gutter: spaceLg.toDouble(),
-                                    attachments: state.attachments,
-                                    onAttachmentLink: _openAttachment,
-                                    onAttachmentPdfTap: _openPdfViewer,
-                                    onAttachmentImageTap: _openImageViewer,
-                                    onAttachmentContext: _attachmentContext,
-                                    onToggleTask: _toggleTask,
-                                    highlightQuery: widget.highlightQuery,
-                                    highlightActiveIndex: _matchIndex,
-                                    highlightController: _highlight,
-                                    tocController: _toc,
-                                    tint: tocTint,
-                                  ),
+                                  if (_contentNoKey)
+                                    _lockedContentCard(t)
+                                  else
+                                    MarkdownView(
+                                      content: note.content,
+                                      gutter: spaceLg.toDouble(),
+                                      attachments:
+                                          state.attachmentsFor(widget.noteId),
+                                      onAttachmentLink: _openAttachment,
+                                      onAttachmentPdfTap: _openPdfViewer,
+                                      onAttachmentImageTap: _openImageViewer,
+                                      onAttachmentContext: _attachmentContext,
+                                      onToggleTask: _toggleTask,
+                                      highlightQuery:
+                                          _effectiveHighlightQuery,
+                                      highlightActiveIndex: _matchIndex,
+                                      highlightController: _highlight,
+                                      tocController: _toc,
+                                      tint: tocTint,
+                                    ),
                                 ],
                               ),
                             ),
@@ -1621,7 +1696,13 @@ class NoteViewState extends State<NoteView> {
                               alignment: Alignment.topRight,
                               child: Padding(
                                 padding: const EdgeInsets.only(top: spaceLg),
-                                child: _editButton(t, tocTint),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _noteSearchButton(t, tocTint),
+                                    _editButton(t, tocTint),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -1679,7 +1760,7 @@ class NoteViewState extends State<NoteView> {
                             ],
                           )
                         : renderArea;
-                    return Stack(
+                    final Widget navArea = Stack(
                       key: _navAreaKey,
                       fit: StackFit.expand,
                       children: [
@@ -1723,6 +1804,15 @@ class NoteViewState extends State<NoteView> {
                           ),
                       ],
                     );
+                    if (!_noteSearchOpen) {
+                      return navArea;
+                    }
+                    return Column(
+                      children: [
+                        _noteSearchBar(t),
+                        Expanded(child: navArea),
+                      ],
+                    );
                   },
                 ),
         ),
@@ -1747,8 +1837,16 @@ class NoteViewState extends State<NoteView> {
           const SingleActivator(LogicalKeyboardKey.keyR, control: true):
               _openReplace,
         },
+        if (!_editing) ...{
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+              _openNoteSearch,
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+              _openNoteSearch,
+        },
         if (_replaceOpen)
           const SingleActivator(LogicalKeyboardKey.escape): _closeReplace,
+        if (_noteSearchOpen && !_editing)
+          const SingleActivator(LogicalKeyboardKey.escape): _closeNoteSearch,
       },
       child: listened,
     );
@@ -1777,6 +1875,176 @@ class NoteViewState extends State<NoteView> {
             child: const Text('去裁决'),
           ),
         ],
+      ),
+    );
+  }
+
+  String? get _effectiveHighlightQuery {
+    if (_noteSearchOpen) {
+      final q = _noteQuery.trim();
+      return q.isEmpty ? null : q;
+    }
+    return widget.highlightQuery;
+  }
+
+  void _openNoteSearch() {
+    if (_contentNoKey) {
+      _unlockContent();
+      return;
+    }
+    setState(() => _noteSearchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _noteSearchFocus.requestFocus();
+      }
+    });
+  }
+
+  void _closeNoteSearch() {
+    setState(() {
+      _noteSearchOpen = false;
+      _noteQuery = '';
+      _noteSearchController.clear();
+    });
+    _matchIndex = 0;
+    _anchorMatch = null;
+    _noteSearchFocus.unfocus();
+    widget.onHomeFocus?.call();
+    _scheduleFirstMatch();
+  }
+
+  Widget _noteSearchBar(InkTokens t) {
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        border: Border(bottom: BorderSide(color: t.hairline)),
+      ),
+      padding:
+          const EdgeInsets.symmetric(horizontal: spaceMd, vertical: spaceXs),
+      child: Row(
+        children: [
+          Icon(Icons.search, size: 18, color: t.inkMuted),
+          const SizedBox(width: spaceSm),
+          Expanded(
+            child: TextField(
+              controller: _noteSearchController,
+              focusNode: _noteSearchFocus,
+              style: Theme.of(context).textTheme.bodyMedium,
+              decoration: const InputDecoration(
+                isDense: true,
+                hintText: '搜索本篇笔记',
+                border: InputBorder.none,
+              ),
+              onChanged: (value) {
+                setState(() => _noteQuery = value);
+                _matchIndex = 0;
+                _anchorMatch = null;
+                _scheduleFirstMatch();
+              },
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: '关闭搜索',
+            child: IconButton(
+              onPressed: _closeNoteSearch,
+              icon: Icon(Icons.close, size: 18, color: t.inkMuted),
+              visualDensity: VisualDensity.compact,
+              style: ButtonStyle(
+                mouseCursor: const WidgetStatePropertyAll(
+                    SystemMouseCursors.click),
+                overlayColor:
+                    WidgetStatePropertyAll(t.ink.withValues(alpha: 0.05)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _noteSearchButton(InkTokens t, Color tint) {
+    return Padding(
+      padding: const EdgeInsets.only(right: spaceXs),
+      child: SizedBox(
+        height: 40,
+        width: 48,
+        child: OutlinedButton(
+          onPressed: _openNoteSearch,
+          style: ButtonStyle(
+            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+            mouseCursor: const WidgetStatePropertyAll(
+              SystemMouseCursors.click,
+            ),
+            backgroundColor: WidgetStatePropertyAll(
+                _noteSearchOpen ? t.surfaceAlt : t.paper),
+            foregroundColor:
+                WidgetStatePropertyAll(readableOn(tint, t.paper)),
+            overlayColor:
+                WidgetStatePropertyAll(tint.withValues(alpha: 0.08)),
+            side: WidgetStatePropertyAll(
+              BorderSide(color: t.hairline),
+            ),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(radiusMd),
+              ),
+            ),
+          ),
+          child: const Icon(Icons.search, size: 18),
+        ),
+      ),
+    );
+  }
+
+  Widget _lockedContentCard(InkTokens t) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: spaceLg),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(spaceLg),
+        decoration: BoxDecoration(
+          color: t.surfaceAlt,
+          borderRadius: BorderRadius.circular(radiusMd),
+          border: Border.all(color: t.hairline),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.lock_outline, size: 18, color: t.inkMuted),
+                const SizedBox(width: spaceSm),
+                Expanded(
+                  child: Text(
+                    '正文已加密，本次运行尚未输入密码',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(color: t.ink),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: spaceSm),
+            Text(
+              '输入密码解锁后即可查看与编辑正文；指纹只能解锁门禁，正文密钥需输入一次密码。',
+              style: Theme.of(context)
+                  .textTheme
+                  .labelMedium
+                  ?.copyWith(color: t.inkMuted),
+            ),
+            const SizedBox(height: spaceMd),
+            FilledButton(
+              onPressed: _unlockContent,
+              style: ButtonStyle(
+                mouseCursor: const WidgetStatePropertyAll(
+                    SystemMouseCursors.click),
+              ),
+              child: const Text('输入密码解锁'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2198,7 +2466,11 @@ class _HistorySheetState extends State<_HistorySheet> {
                     separatorBuilder: (_, _) => const SizedBox(height: spaceSm),
                     itemBuilder: (context, index) {
                       final version = versions[index];
-                      final preview = notePreview(version.content);
+                      final plain =
+                          widget.state.vault.plainOf(version.content);
+                      final preview = plain == null
+                          ? '正文已加密，输入密码后可查看'
+                          : notePreview(plain);
                       return Container(
                         decoration: BoxDecoration(
                           color: index == 0 ? t.accentSoft : t.paper,

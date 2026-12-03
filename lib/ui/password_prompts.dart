@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 
+import '../data/content_cipher.dart';
 import '../data/password_lock.dart';
 import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
@@ -37,18 +38,29 @@ Future<String?> promptPassword(
   );
 }
 
-Future<String?> promptNewPassword(
+class NewPasswordInput {
+  const NewPasswordInput(this.password, this.bioAllowed);
+
+  final String password;
+  final bool bioAllowed;
+}
+
+Future<NewPasswordInput?> promptNewPassword(
   BuildContext context, {
   required String title,
   String? subtitle,
   String confirmLabel = '确定',
+  bool showBioToggle = false,
+  bool initialBioAllowed = false,
 }) {
-  return showDialog<String>(
+  return showDialog<NewPasswordInput>(
     context: context,
     builder: (context) => _NewPasswordDialog(
       title: title,
       subtitle: subtitle,
       confirmLabel: confirmLabel,
+      showBioToggle: showBioToggle,
+      initialBioAllowed: initialBioAllowed,
     ),
   );
 }
@@ -333,11 +345,15 @@ class _NewPasswordDialog extends StatefulWidget {
     required this.title,
     required this.subtitle,
     required this.confirmLabel,
+    required this.showBioToggle,
+    required this.initialBioAllowed,
   });
 
   final String title;
   final String? subtitle;
   final String confirmLabel;
+  final bool showBioToggle;
+  final bool initialBioAllowed;
 
   @override
   State<_NewPasswordDialog> createState() => _NewPasswordDialogState();
@@ -350,6 +366,7 @@ class _NewPasswordDialogState extends State<_NewPasswordDialog> {
   final _secondFocus = FocusNode();
   bool _obscure = true;
   String? _error;
+  late bool _bioAllowed = widget.initialBioAllowed;
 
   @override
   void dispose() {
@@ -370,7 +387,7 @@ class _NewPasswordDialogState extends State<_NewPasswordDialog> {
       setState(() => _error = '两次输入的密码不一致');
       return;
     }
-    Navigator.of(context).pop(password);
+    Navigator.of(context).pop(NewPasswordInput(password, _bioAllowed));
   }
 
   @override
@@ -409,6 +426,27 @@ class _NewPasswordDialogState extends State<_NewPasswordDialog> {
               onToggle: () => setState(() => _obscure = !_obscure),
               onSubmitted: (_) => _submit(),
             ),
+            if (widget.showBioToggle) ...[
+              const SizedBox(height: spaceSm),
+              CheckboxListTile(
+                value: _bioAllowed,
+                onChanged: (v) => setState(() => _bioAllowed = v ?? false),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('允许指纹 / 面容解锁'),
+                subtitle: const Text('本机输对一次密码后生效，密码变更后需重新输一次'),
+              ),
+              if (_bioAllowed)
+                Text(
+                  '指纹仅验证本机身份，无法与密码绑定：不同笔记本开启后，'
+                  '同一指纹都能解锁，无法区分各自密码；每 3 天需输一次密码防遗忘。',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: t.inkMuted, height: 1.5),
+                ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: spaceSm),
               Text(_error!,
@@ -438,7 +476,10 @@ Future<bool> unlockNotebookDialog(
   }
   final name = state.notebookName(notebookId);
   final bindKey = BioBinding.notebookKey(notebookId);
+  final scope = ContentCipher.notebookScope(notebookId);
   final bioAllowed = state.lockBio &&
+      lock.bioAllowed &&
+      state.vault.hasKey(scope) &&
       await BioBinding.bound(state.globalDb, bindKey, lock);
   if (!context.mounted) {
     return false;
@@ -469,6 +510,7 @@ Future<bool> unlockNotebookDialog(
     return false;
   }
   await BioBinding.bind(state.globalDb, bindKey, lock);
+  await state.rememberContentKey(scope, password, lock);
   state.grantNotebookUnlock(notebookId);
   return true;
 }
@@ -490,7 +532,10 @@ Future<bool> unlockNoteDialog(
     return true;
   }
   final bindKey = BioBinding.noteKey(noteId);
+  final scope = ContentCipher.noteScope(noteId);
   final bioAllowed = state.lockBio &&
+      lock.bioAllowed &&
+      state.vault.hasKey(scope) &&
       await BioBinding.bound(state.globalDb, bindKey, lock);
   if (!context.mounted) {
     return false;
@@ -521,6 +566,7 @@ Future<bool> unlockNoteDialog(
     return false;
   }
   await BioBinding.bind(state.globalDb, bindKey, lock);
+  await state.rememberContentKey(scope, password, lock);
   state.grantNoteUnlock(noteId);
   return true;
 }
@@ -542,15 +588,20 @@ Future<void> setNotebookPasswordFlow(
     }
     await BioBinding.bind(
         state.globalDb, BioBinding.notebookKey(notebookId), existing);
+    await state.vault
+        .remember(ContentCipher.notebookScope(notebookId), current, existing);
   }
   if (!context.mounted) {
     return;
   }
   final password = await promptNewPassword(context,
       title: existing != null && existing.active ? '修改笔记本密码' : '设置笔记本密码',
-      subtitle: '密码随同步生效，其它设备打开该笔记本也需要输入');
+      subtitle: '密码随同步生效，其它设备打开该笔记本也需要输入',
+      showBioToggle: true,
+      initialBioAllowed: existing?.bioAllowed ?? false);
   if (password != null) {
-    await state.setNotebookPassword(notebookId, password);
+    await state.setNotebookPassword(notebookId, password.password,
+        bioAllowed: password.bioAllowed);
   }
 }
 
@@ -573,6 +624,8 @@ Future<void> removeNotebookPasswordFlow(
   }
   await BioBinding.bind(
       state.globalDb, BioBinding.notebookKey(notebookId), existing);
+  await state.vault
+      .remember(ContentCipher.notebookScope(notebookId), current, existing);
   if (!context.mounted) {
     return;
   }
@@ -602,15 +655,20 @@ Future<void> setNotePasswordFlow(
     }
     await BioBinding.bind(
         state.globalDb, BioBinding.noteKey(noteId), existing);
+    await state.vault
+        .remember(ContentCipher.noteScope(noteId), current, existing);
   }
   if (!context.mounted) {
     return;
   }
   final password = await promptNewPassword(context,
       title: existing != null && existing.active ? '修改笔记密码' : '设置笔记密码',
-      subtitle: '密码随同步生效，其它设备打开该笔记也需要输入');
+      subtitle: '密码随同步生效，其它设备打开该笔记也需要输入',
+      showBioToggle: true,
+      initialBioAllowed: existing?.bioAllowed ?? false);
   if (password != null) {
-    await state.setNotePassword(noteId, password);
+    await state.setNotePassword(noteId, password.password,
+        bioAllowed: password.bioAllowed);
   }
 }
 
@@ -632,6 +690,8 @@ Future<void> removeNotePasswordFlow(
     return;
   }
   await BioBinding.bind(state.globalDb, BioBinding.noteKey(noteId), existing);
+  await state.vault
+      .remember(ContentCipher.noteScope(noteId), current, existing);
   if (!context.mounted) {
     return;
   }

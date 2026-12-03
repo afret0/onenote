@@ -11,6 +11,7 @@ class PasswordLock {
     required this.updateAt,
     this.len = 0,
     this.cleared = false,
+    this.bioAllowed = false,
   });
 
   static const argon2MemoryKib = 19456;
@@ -24,6 +25,7 @@ class PasswordLock {
   final int updateAt;
   final int len;
   final bool cleared;
+  final bool bioAllowed;
 
   bool get active => !cleared && salt.isNotEmpty && hash.isNotEmpty;
 
@@ -44,6 +46,7 @@ class PasswordLock {
         updateAt: (json['updateAt'] as num?)?.toInt() ?? 0,
         len: (json['len'] as num?)?.toInt() ?? 0,
         cleared: json['cleared'] == true,
+        bioAllowed: json['bioAllowed'] == true,
       );
 
   Map<String, dynamic> toJson() => {
@@ -52,6 +55,7 @@ class PasswordLock {
         'updateAt': updateAt,
         if (len > 0) 'len': len,
         if (cleared) 'cleared': true,
+        if (bioAllowed) 'bioAllowed': true,
       };
 
   String encode() => jsonEncode(toJson());
@@ -59,7 +63,8 @@ class PasswordLock {
   static PasswordLock clearedAt(int updateAt) =>
       PasswordLock(salt: '', hash: '', updateAt: updateAt, cleared: true);
 
-  static PasswordLock create(String password, int updateAt) {
+  static PasswordLock create(String password, int updateAt,
+      {bool bioAllowed = false}) {
     final random = Random.secure();
     final salt = Uint8List.fromList(
         List.generate(_saltBytes, (_) => random.nextInt(256)));
@@ -68,6 +73,7 @@ class PasswordLock {
       hash: base64Encode(derive(password, salt)),
       updateAt: updateAt,
       len: password.length,
+      bioAllowed: bioAllowed,
     );
   }
 

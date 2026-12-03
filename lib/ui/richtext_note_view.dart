@@ -15,6 +15,9 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../data/app_db.dart';
 import '../data/attachment_store.dart';
+import '../data/content_cipher.dart';
+import '../data/password_lock.dart';
+import '../lock/bio_binding.dart';
 import '../richtext/document_matches.dart';
 import '../richtext/markdown_codec.dart';
 import '../state/app_state.dart';
@@ -91,6 +94,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   Map<String, List<RichtextMatch>> _matchesByPath = {};
 
   bool _replaceOpen = false;
+  bool _contentNoKey = false;
   final TextEditingController _findController = TextEditingController();
   final TextEditingController _replaceController = TextEditingController();
   final FocusNode _findFocus = FocusNode();
@@ -150,14 +154,17 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   Future<void> _load() async {
-    final note = await state.db.findNote(widget.noteId);
+    final note = await state.noteForView(widget.noteId);
     if (!mounted || note == null) {
       return;
     }
+    final noKey = ContentCipher.isEncrypted(note.content) &&
+        !state.canViewNoteContent(note);
     _titleController.text = note.title;
-    _attachDocument(note.content);
+    _attachDocument(noKey ? '' : note.content);
     setState(() {
       _note = note;
+      _contentNoKey = noKey;
       _dirty = false;
       _saveStatus = '';
     });
@@ -165,6 +172,50 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     _rebuildMatches();
     _scheduleFirstMatch();
     unawaited(_syncOnOpen());
+  }
+
+  Future<void> _unlockContent() async {
+    final note = _note;
+    if (note == null) {
+      return;
+    }
+    final ownLock = PasswordLock.parse(note.lock);
+    final notebookLock = state.notebookLock(note.notebookId);
+    final String scope;
+    final PasswordLock? lock;
+    if (ownLock != null && ownLock.active) {
+      scope = ContentCipher.noteScope(note.id);
+      lock = ownLock;
+    } else if (notebookLock != null && notebookLock.active) {
+      scope = ContentCipher.notebookScope(note.notebookId);
+      lock = notebookLock;
+    } else {
+      developer.log('skip, 密文无对应有效锁无法解锁, noteId: ${note.id}');
+      return;
+    }
+    final password = await promptPassword(
+      context,
+      title: '解锁正文',
+      subtitle: '本篇正文已加密，输入密码后本次运行内可查看',
+      attempts: state.attempts,
+      lock: lock,
+    );
+    if (password == null || !mounted) {
+      return;
+    }
+    await BioBinding.bind(
+        state.globalDb,
+        ownLock != null && ownLock.active
+            ? BioBinding.noteKey(note.id)
+            : BioBinding.notebookKey(note.notebookId),
+        lock);
+    await state.rememberContentKey(scope, password, lock);
+    if (ownLock != null && ownLock.active) {
+      state.grantNoteUnlock(note.id);
+    } else {
+      state.grantNotebookUnlock(note.notebookId);
+    }
+    await _load();
   }
 
   void _attachDocument(String content) {
@@ -236,23 +287,33 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   Future<void> _reloadNote() async {
-    final fresh = await state.db.findNote(widget.noteId);
+    final fresh = await state.noteForView(widget.noteId);
     if (!mounted || fresh == null) {
       return;
     }
+    final noKey = ContentCipher.isEncrypted(fresh.content) &&
+        !state.canViewNoteContent(fresh);
     final current = _note!;
-    if (fresh.content == current.content && fresh.title == current.title) {
+    if (fresh.content == current.content &&
+        fresh.title == current.title &&
+        noKey == _contentNoKey) {
       return;
     }
     final encoded = _document == null ? '' : richtextEncode(_document!);
-    if (fresh.content == encoded && fresh.title == _titleController.text) {
-      setState(() => _note = fresh);
+    if (!noKey &&
+        fresh.content == encoded &&
+        fresh.title == _titleController.text) {
+      setState(() {
+        _note = fresh;
+        _contentNoKey = false;
+      });
       return;
     }
     _titleController.text = fresh.title;
-    _attachDocument(fresh.content);
+    _attachDocument(noKey ? '' : fresh.content);
     setState(() {
       _note = fresh;
+      _contentNoKey = noKey;
       _dirty = false;
     });
     _rebuildToc();
@@ -272,7 +333,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     if (!mounted) {
       return;
     }
-    final fresh = await state.db.findNote(note.id);
+    final fresh = await state.noteForView(note.id);
     if (!mounted || fresh == null) {
       return;
     }
@@ -834,7 +895,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   Future<void> _openAsset(String id) async {
-    final store = state.attachments;
+    final store = state.attachmentsFor(widget.noteId);
     if (store == null) {
       return;
     }
@@ -873,7 +934,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     if (!mounted || value == null) {
       return;
     }
-    final store = state.attachments;
+    final store = state.attachmentsFor(widget.noteId);
     if (store == null) {
       return;
     }
@@ -1042,7 +1103,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
       blockComponentBuilders: richtextBlockBuilders(
         tokens: t,
         noteFontSize: t.noteFontSize,
-        attachments: state.attachments,
+        attachments: state.attachmentsFor(widget.noteId),
         onOpenAsset: _openAsset,
         onAssetContext: _assetContext,
       ),
@@ -1083,6 +1144,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
               Expanded(
                 child: TextField(
                   controller: _titleController,
+                  readOnly: _contentNoKey,
                   onChanged: (_) {
                     _dirty = true;
                     _autosave.poke();
@@ -1119,10 +1181,12 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
         ),
         if (state.sync.conflictIds.contains(widget.noteId))
           _conflictBanner(t),
-        _toolbar(t, tint),
-        if (_replaceOpen) _replacePanel(t, tint),
+        if (!_contentNoKey) _toolbar(t, tint),
+        if (_replaceOpen && !_contentNoKey) _replacePanel(t, tint),
         Expanded(
-          child: LayoutBuilder(
+          child: _contentNoKey
+              ? _lockedContentCard(t)
+              : LayoutBuilder(
             builder: (context, constraints) {
               final entries = noteTocVisibleEntries(_tocEntries);
               final showTocColumn = isWideWindow &&
@@ -1204,18 +1268,80 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
               SingleActivator(LogicalKeyboardKey.keyR,
                   meta: Platform.isMacOS, control: !Platform.isMacOS):
                   const _OpenReplaceIntent(),
+              SingleActivator(LogicalKeyboardKey.keyF,
+                  meta: Platform.isMacOS, control: !Platform.isMacOS):
+                  const _OpenReplaceIntent(),
             }
           : const {},
       child: Actions(
         actions: {
           _OpenReplaceIntent: CallbackAction<_OpenReplaceIntent>(
             onInvoke: (_) {
-              _openReplace();
+              if (_contentNoKey) {
+                _unlockContent();
+              } else {
+                _openReplace();
+              }
               return null;
             },
           ),
         },
         child: content,
+      ),
+    );
+  }
+
+  Widget _lockedContentCard(InkTokens t) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(spaceLg),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 480),
+          padding: const EdgeInsets.all(spaceLg),
+          decoration: BoxDecoration(
+            color: t.surfaceAlt,
+            borderRadius: BorderRadius.circular(radiusMd),
+            border: Border.all(color: t.hairline),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.lock_outline, size: 18, color: t.inkMuted),
+                  const SizedBox(width: spaceSm),
+                  Expanded(
+                    child: Text(
+                      '正文已加密，本次运行尚未输入密码',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodyMedium
+                          ?.copyWith(color: t.ink),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: spaceSm),
+              Text(
+                '输入密码解锁后即可查看与编辑正文；指纹只能解锁门禁，正文密钥需输入一次密码。',
+                style: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(color: t.inkMuted),
+              ),
+              const SizedBox(height: spaceMd),
+              FilledButton(
+                onPressed: _unlockContent,
+                style: ButtonStyle(
+                  mouseCursor: const WidgetStatePropertyAll(
+                      SystemMouseCursors.click),
+                ),
+                child: const Text('输入密码解锁'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1250,6 +1376,14 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
+            button(Icons.search, '搜索本篇', () {
+              if (_contentNoKey) {
+                _unlockContent();
+              } else {
+                _openReplace();
+              }
+            }),
+            divider(),
             button(Icons.format_bold, '粗体', () => _toggleInline(BuiltInAttributeKey.bold)),
             button(Icons.format_italic, '斜体', () => _toggleInline(BuiltInAttributeKey.italic)),
             button(Icons.format_strikethrough, '删除线', () => _toggleInline(BuiltInAttributeKey.strikethrough)),

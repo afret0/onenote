@@ -139,7 +139,7 @@ void main() {
           PasswordLock.parse(await entered!.getSetting(AppDb.appLockKey));
       expect(childLock!.verify('secret-pass'), isTrue);
       expect(await db.getSetting(BioBinding.appKey('gate-space-1')),
-          BioBinding.fingerprint(childLock));
+          startsWith('${BioBinding.fingerprint(childLock)}|'));
     });
   });
 
@@ -266,7 +266,7 @@ void main() {
     await tester.runAsync(() async {
       final lock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
       expect(await db.getSetting(BioBinding.appKey(null)),
-          BioBinding.fingerprint(lock!));
+          startsWith('${BioBinding.fingerprint(lock!)}|'));
     });
 
     AppDb? second;
@@ -308,7 +308,7 @@ void main() {
     await tester.runAsync(() async {
       final lock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
       expect(await db.getSetting(BioBinding.appKey(null)),
-          BioBinding.fingerprint(lock!));
+          startsWith('${BioBinding.fingerprint(lock!)}|'));
     });
   });
 
@@ -366,7 +366,7 @@ void main() {
     track(entered!);
     await tester.runAsync(() async {
       expect(await db.getSetting(BioBinding.appKey('gate-space-2')),
-          BioBinding.fingerprint(ref.lock));
+          startsWith('${BioBinding.fingerprint(ref.lock)}|'));
     });
 
     AppDb? second;

@@ -14,6 +14,7 @@ import '../sync/sync_engine.dart';
 import '../window_setup.dart';
 import 'dialogs.dart';
 import 'note_view.dart';
+import 'notebook_search_dialog.dart';
 import 'notebook_color_picker.dart';
 import 'password_prompts.dart';
 import 'settings_page.dart';
@@ -143,6 +144,7 @@ class _HomePageState extends State<HomePage> {
         Offset.zero & MediaQuery.sizeOf(context),
       ),
       items: [
+        const PopupMenuItem(value: 'search', child: Text('搜索')),
         if (locked)
           const PopupMenuItem(value: 'unlock', child: Text('输入密码解锁')),
         PopupMenuItem(
@@ -176,7 +178,13 @@ class _HomePageState extends State<HomePage> {
     if (!mounted || value == null) {
       return;
     }
-    if (value == 'unlock') {
+    if (value == 'search') {
+      final hit = await showNotebookSearch(context,
+          state: state, notebook: notebook);
+      if (hit != null && mounted) {
+        await _openHit(hit);
+      }
+    } else if (value == 'unlock') {
       await unlockNotebookDialog(context, state, notebook.id);
     } else if (value == 'up') {
       await state.moveNotebook(notebook.id, -1);
@@ -645,6 +653,11 @@ class _HomePageState extends State<HomePage> {
                               highlightQuery: searching
                                   ? _searchController.text.trim()
                                   : null,
+                              onHomeFocus: () {
+                                if (_homeFocus.context != null) {
+                                  _homeFocus.requestFocus();
+                                }
+                              },
                             ),
                             state.bgScope != AppState.bgScopeFull)
                         : _contentPlaceholder(),

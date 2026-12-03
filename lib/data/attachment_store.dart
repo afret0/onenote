@@ -26,6 +26,7 @@ class AttachmentStore {
   static const maxAttachmentBytes = 20 * 1024 * 1024;
   static const gcGraceMs = 10 * 60 * 1000;
   static const scheme = 'onenote-asset';
+  static const encPrefix = 'enc/';
 
   static final RegExp refPattern =
       RegExp(r'onenote-asset://([0-9a-f]{64})');
@@ -51,6 +52,78 @@ class AttachmentStore {
   static String fileMarkdown(String id, String name) => '[$name]($scheme://$id)';
 
   File fileOf(String id) => File('${root.path}/$id');
+
+  File keyFileOf(String key) => File('${root.path}/$key');
+
+  Future<void> saveRaw(String key, Uint8List bytes, String name) async {
+    final file = keyFileOf(key);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes, flush: true);
+    if (name.isNotEmpty) {
+      await File('${file.path}.name').writeAsString(name, flush: true);
+    }
+    developer.log('done, 命名空间附件已落盘, key: $key, size: ${bytes.length}');
+  }
+
+  Future<Uint8List?> readKey(String key) async {
+    final file = keyFileOf(key);
+    if (await file.exists()) {
+      return file.readAsBytes();
+    }
+    developer.log('skip, 命名空间附件不存在, key: $key');
+    return null;
+  }
+
+  Future<String?> nameOfKey(String key) async {
+    final meta = File('${keyFileOf(key).path}.name');
+    if (await meta.exists()) {
+      return meta.readAsString();
+    }
+    return null;
+  }
+
+  Future<void> deleteKey(String key) async {
+    final file = keyFileOf(key);
+    if (await file.exists()) {
+      await file.delete();
+    }
+    final meta = File('${file.path}.name');
+    if (await meta.exists()) {
+      await meta.delete();
+    }
+  }
+
+  Future<void> deleteScope(String scope) async {
+    final dir =
+        Directory('${root.path}/$encPrefix${scope.replaceAll(':', '_')}');
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+      developer.log('done, 加密附件命名空间已删除, scope: $scope');
+    }
+  }
+
+  Future<List<String>> listKeys() async {
+    final keys = await listIds();
+    final encRoot = Directory('${root.path}/enc');
+    if (await encRoot.exists()) {
+      await for (final scopeDir in encRoot.list()) {
+        if (scopeDir is! Directory) {
+          continue;
+        }
+        final dirName =
+            scopeDir.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        await for (final entity in scopeDir.list()) {
+          if (entity is File) {
+            final name = entity.uri.pathSegments.last;
+            if (_idFileName.hasMatch(name)) {
+              keys.add('$encPrefix$dirName/$name');
+            }
+          }
+        }
+      }
+    }
+    return keys;
+  }
 
   Future<String> save(Uint8List bytes, String name) async {
     if (bytes.length > maxAttachmentBytes) {
@@ -114,18 +187,19 @@ class AttachmentStore {
   Future<int> purgeUnreferenced(Set<String> referenced) async {
     var removed = 0;
     final now = DateTime.now().millisecondsSinceEpoch;
-    for (final id in await listIds()) {
-      if (referenced.contains(id)) {
+    for (final key in await listKeys()) {
+      if (referenced.contains(key)) {
         continue;
       }
-      final age = now - (await fileOf(id).lastModified()).millisecondsSinceEpoch;
+      final age =
+          now - (await keyFileOf(key).lastModified()).millisecondsSinceEpoch;
       if (age < gcGraceMs) {
-        developer.log('skip, 孤儿附件在宽限期内不清理, id: $id, ageMs: $age, graceMs: $gcGraceMs');
+        developer.log('skip, 孤儿附件在宽限期内不清理, key: $key, ageMs: $age, graceMs: $gcGraceMs');
         continue;
       }
-      await delete(id);
+      await deleteKey(key);
       removed++;
-      developer.log('done, 孤儿附件已清理, id: $id, ageMs: $age');
+      developer.log('done, 孤儿附件已清理, key: $key, ageMs: $age');
     }
     developer.log('done, 附件清理完成, removed: $removed, referencedCount: ${referenced.length}');
     return removed;

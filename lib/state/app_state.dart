@@ -14,6 +14,7 @@ import '../data/attachment_store.dart';
 import '../data/backup.dart';
 import '../data/bg_shape_kinds.dart';
 import '../data/bg_theme.dart';
+import '../data/content_cipher.dart';
 import '../data/font_catalog.dart';
 import '../data/font_store.dart';
 import '../data/password_lock.dart';
@@ -24,6 +25,7 @@ import '../sync/diff3.dart';
 import '../sync/remote_store.dart';
 import '../sync/sync_engine.dart';
 import '../window_setup.dart' show isDesktopWindow;
+import 'content_vault.dart';
 import 'lock_attempts.dart';
 
 enum NoteScopeKind { all, notebook, trash }
@@ -48,8 +50,11 @@ class AppState extends ChangeNotifier {
       this.spaceId,
       AppDb? globalDb})
       : globalDb = globalDb ?? db {
+    vault = ContentVault(db, attachments: () => attachments);
     sync = SyncEngine(db,
-        attachments: () => attachments, storeOverride: syncStoreOverride);
+        attachments: () => attachments,
+        storeOverride: syncStoreOverride,
+        vault: vault);
     sync.addListener(_onSyncChanged);
     sync.onMaintenance = runDailyBackup;
     attempts = LockAttempts(this.globalDb);
@@ -95,8 +100,10 @@ class AppState extends ChangeNotifier {
   late final LockAttempts attempts;
 
   late final SyncEngine sync;
+  late final ContentVault vault;
 
   AttachmentStore? attachments;
+  final Map<String, ScopedAttachments> _scopedStores = {};
   BackupStore? backups;
   LocalFontStore? fonts;
   final LocalFontStore? fontStoreOverride;
@@ -625,11 +632,17 @@ class AppState extends ChangeNotifier {
     await globalDb.setSetting(AppDb.lockBioSpaceKey, spaceId ?? '');
   }
 
-  Future<void> setNotebookPassword(String id, String password) async {
+  Future<void> setNotebookPassword(String id, String password,
+      {bool bioAllowed = false}) async {
     await _pullBeforeWrite('setNotebookPassword');
-    final lock = PasswordLock.create(password, db.clock());
+    final scope = ContentCipher.notebookScope(id);
+    final lock =
+        PasswordLock.create(password, db.clock(), bioAllowed: bioAllowed);
+    await vault.remember(scope, password, lock);
     await db.setNotebookLock(id, lock.encode());
     await BioBinding.clear(globalDb, BioBinding.notebookKey(id));
+    await vault.resealScope(scope);
+    await vault.sealScope(scope);
     await refresh();
     grantUnlock('$_notebookScopePrefix$id');
     _pushAfterWrite('setNotebookPassword');
@@ -637,6 +650,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> removeNotebookPassword(String id) async {
     await _pullBeforeWrite('removeNotebookPassword');
+    final scope = ContentCipher.notebookScope(id);
+    await vault.unsealScope(scope);
     await db.setNotebookLock(id, null);
     await BioBinding.clear(globalDb, BioBinding.notebookKey(id));
     _unlockUntil.remove('$_notebookScopePrefix$id');
@@ -644,11 +659,17 @@ class AppState extends ChangeNotifier {
     _pushAfterWrite('removeNotebookPassword');
   }
 
-  Future<void> setNotePassword(String id, String password) async {
+  Future<void> setNotePassword(String id, String password,
+      {bool bioAllowed = false}) async {
     await _pullBeforeWrite('setNotePassword');
-    final lock = PasswordLock.create(password, db.clock());
+    final scope = ContentCipher.noteScope(id);
+    final lock =
+        PasswordLock.create(password, db.clock(), bioAllowed: bioAllowed);
+    await vault.remember(scope, password, lock);
     await db.setNoteLock(id, lock.encode());
     await BioBinding.clear(globalDb, BioBinding.noteKey(id));
+    await vault.resealScope(scope);
+    await vault.sealScope(scope);
     await refresh();
     grantUnlock('note:$id');
     _pushAfterWrite('setNotePassword');
@@ -656,11 +677,49 @@ class AppState extends ChangeNotifier {
 
   Future<void> removeNotePassword(String id) async {
     await _pullBeforeWrite('removeNotePassword');
+    final scope = ContentCipher.noteScope(id);
+    await vault.unsealScope(scope);
     await db.setNoteLock(id, null);
     await BioBinding.clear(globalDb, BioBinding.noteKey(id));
     _unlockUntil.remove('note:$id');
     await refresh();
     _pushAfterWrite('removeNotePassword');
+  }
+
+  Future<void> rememberContentKey(
+      String scope, String password, PasswordLock lock) async {
+    await vault.remember(scope, password, lock);
+    await vault.sealScope(scope);
+  }
+
+  Future<Note?> noteForView(String noteId) async {
+    final note = await db.findNote(noteId);
+    if (note == null) {
+      return null;
+    }
+    final plain = vault.plainOf(note.content);
+    if (plain == null) {
+      developer.log('skip, 加密笔记本次运行尚未输入密码无法展示正文, noteId: $noteId');
+      return note;
+    }
+    if (plain == note.content) {
+      return note;
+    }
+    return note.copyWith(content: plain);
+  }
+
+  bool noteContentEncrypted(Note note) =>
+      ContentCipher.isEncrypted(note.content);
+
+  bool canViewNoteContent(Note note) => vault.plainOf(note.content) != null;
+
+  AttachmentStore? attachmentsFor(String noteId) {
+    final store = attachments;
+    if (store == null) {
+      return null;
+    }
+    return _scopedStores.putIfAbsent(
+        noteId, () => ScopedAttachments(vault, noteId, store));
   }
 
   Future<void> setAppPassword(String password) async {
@@ -908,6 +967,7 @@ class AppState extends ChangeNotifier {
     }
     await _pullBeforeWrite('createNote');
     final note = await db.createNote(target, format: defaultNoteFormat);
+    await vault.sealNote(note.id);
     await refresh();
     await openNote(note.id);
     _pushAfterWrite('createNote');
@@ -936,57 +996,118 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('clipNote');
     final note =
         await db.createNote(notebookId, title: title.trim(), content: content);
+    await vault.sealNote(note.id);
     await refresh();
     _pushAfterWrite('clipNote');
     return note;
   }
 
+  String? _activeScopeOf(Note row) {
+    final noteLock = PasswordLock.parse(row.lock);
+    if (noteLock != null && noteLock.active) {
+      return ContentCipher.noteScope(row.id);
+    }
+    final lock = notebookLock(row.notebookId);
+    if (lock != null && lock.active) {
+      return ContentCipher.notebookScope(row.notebookId);
+    }
+    return null;
+  }
+
   Future<bool> saveNote(String id, String title, String content,
       {bool coalesce = true}) async {
     final before = await db.getNote(id);
+    final beforePlain = vault.plainOf(before.content) ?? before.content;
     final base = await db.syncBaseContent(id);
     await _pullBeforeWrite('saveNote');
     final current = await db.findNote(id);
     if (current == null) {
       developer.log('hit, 保存时远端已删除该笔记按本地改动优先复活, noteId: $id');
       AppLog.write('hit, 保存时远端已删除该笔记按本地改动优先复活, noteId: $id');
-      await db.applyRemoteNote(id, before.notebookId, title, content,
+      var revived = content;
+      var refs =
+          AppDb.encodeAssetKeys(AttachmentStore.referencedIds(content));
+      final scope = _activeScopeOf(before);
+      if (scope != null && vault.hasKey(scope)) {
+        await vault.ensureEncryptedAssets(
+            scope, AttachmentStore.referencedIds(content));
+        revived = vault.sealContent(content, scope);
+        refs = vault.assetKeysFor(scope, content);
+      } else if (scope != null) {
+        developer.log('skip, 无密钥复活暂存明文待解锁后迁移, noteId: $id, scope: $scope');
+      }
+      await db.applyRemoteNote(id, before.notebookId, title, revived,
           before.sortKey, before.createAt, db.clock(), before.deletedAt,
-          format: before.format);
+          format: before.format, assetRefs: refs);
       await db.removeTombstone(id);
       await refresh();
       _pushAfterWrite('saveNote');
       return true;
     }
     final nextTitle = title == before.title ? current.title : title;
+    final currentPlain = vault.plainOf(current.content);
     var nextContent = content;
     List<Map<String, dynamic>>? conflictSegments;
-    if (content == before.content) {
+    if (content == beforePlain) {
       nextContent = current.content;
     } else if (current.content != before.content) {
-      final merge = diff3Merge(
-          base?.content ?? before.content, content, current.content);
-      if (merge.hasConflict) {
+      final basePlain =
+          base == null ? beforePlain : vault.plainOf(base.content);
+      if (currentPlain == null || basePlain == null) {
+        developer.log(
+            'hit, 加密内容缺密钥无法三方合并保留两份待解锁裁决, noteId: $id');
+        AppLog.write('hit, 加密内容缺密钥无法三方合并保留两份待解锁裁决, noteId: $id');
         conflictSegments = [
-          for (final segment in merge.segments)
-            segment.isConflict
-                ? {
-                    'conflict': true,
-                    'local': segment.local,
-                    'remote': segment.remote,
-                  }
-                : {'conflict': false, 'text': segment.text},
+          {'conflict': true, 'local': content, 'remote': current.content},
         ];
       } else {
-        nextContent = merge.autoMerged;
-        developer.log(
-            'done, 保存时远端已更新 diff3 自动合并, noteId: $id, mergedLength: ${nextContent.length}');
-        AppLog.write(
-            'done, 保存时远端已更新 diff3 自动合并, noteId: $id, mergedLength: ${nextContent.length}');
+        final merge = diff3Merge(basePlain, content, currentPlain);
+        if (merge.hasConflict) {
+          conflictSegments = [
+            for (final segment in merge.segments)
+              segment.isConflict
+                  ? {
+                      'conflict': true,
+                      'local': segment.local,
+                      'remote': segment.remote,
+                    }
+                  : {'conflict': false, 'text': segment.text},
+          ];
+        } else {
+          nextContent = merge.autoMerged;
+          developer.log(
+              'done, 保存时远端已更新 diff3 自动合并, noteId: $id, mergedLength: ${nextContent.length}');
+          AppLog.write(
+              'done, 保存时远端已更新 diff3 自动合并, noteId: $id, mergedLength: ${nextContent.length}');
+        }
       }
     }
-    final saved =
-        await db.saveNote(id, nextTitle, nextContent, coalesce: coalesce);
+    var stored = nextContent;
+    String? storedRefs;
+    final scope = _activeScopeOf(current);
+    final localChanged = content != beforePlain;
+    if (ContentCipher.isEncrypted(current.content) &&
+        !ContentCipher.isEncrypted(nextContent) &&
+        scope != null &&
+        !vault.hasKey(scope)) {
+      developer.log('skip, 无密钥不得以明文覆盖密文保留原密文, noteId: $id, scope: $scope');
+      stored = current.content;
+    } else if (localChanged &&
+        !ContentCipher.isEncrypted(nextContent) &&
+        scope != null &&
+        vault.hasKey(scope)) {
+      await vault.ensureEncryptedAssets(
+          scope, AttachmentStore.referencedIds(nextContent));
+      stored = vault.sealContent(nextContent, scope);
+      storedRefs = vault.assetKeysFor(scope, nextContent);
+    } else if (localChanged &&
+        scope != null &&
+        !vault.hasKey(scope) &&
+        !ContentCipher.isEncrypted(nextContent)) {
+      developer.log('skip, 锁域无密钥保存暂存明文待解锁后迁移, noteId: $id, scope: $scope');
+    }
+    final saved = await db.saveNote(id, nextTitle, stored,
+        coalesce: coalesce, assetRefs: storedRefs);
     if (conflictSegments != null) {
       final stateRow = (await db.syncStateMap())[id];
       final remoteMeta = stateRow == null
@@ -1014,7 +1135,20 @@ class AppState extends ChangeNotifier {
 
   Future<bool> restoreVersion(String noteId, String versionId) async {
     await _pullBeforeWrite('restoreVersion');
-    final restored = await db.restoreVersion(noteId, versionId);
+    final version = await db.getVersion(versionId);
+    final plain = vault.plainOf(version.content);
+    bool restored;
+    if (plain != null && plain != version.content) {
+      restored = await db.saveNote(noteId, version.title, plain,
+          coalesce: false,
+          assetRefs:
+              AppDb.encodeAssetKeys(AttachmentStore.referencedIds(plain)));
+      if (restored) {
+        await vault.sealNote(noteId);
+      }
+    } else {
+      restored = await db.restoreVersion(noteId, versionId);
+    }
     if (restored) {
       await refresh();
       _pushAfterWrite('restoreVersion');
@@ -1180,8 +1314,68 @@ class AppState extends ChangeNotifier {
       ? notebooks.map((n) => n.id).toSet()
       : {...searchScope};
 
-  Future<List<Note>> search(String query) =>
-      db.searchNotes(query, searchScope, excludedNotes: _allExcludedNoteIds());
+  static String _asciiFold(String s) => s.replaceAllMapped(
+      RegExp('[A-Z]'), (m) => String.fromCharCode(m.group(0)!.codeUnitAt(0) + 32));
+
+  Future<List<Note>> search(String query, {String? notebookId}) async {
+    if (query.trim().isEmpty) {
+      return [];
+    }
+    final scope = notebookId != null ? {notebookId} : searchScope;
+    final excluded =
+        notebookId != null ? <String>{} : _allExcludedNoteIds();
+    final hits =
+        await db.searchNotes(query, scope, excludedNotes: excluded);
+    final folded = _asciiFold(query);
+    bool titleHit(Note note) => _asciiFold(note.title).contains(folded);
+    final result = <Note>[];
+    for (final note in hits) {
+      if (isNoteLocked(note.id)) {
+        if (titleHit(note)) {
+          result.add(note);
+        }
+        continue;
+      }
+      if (ContentCipher.isEncrypted(note.content)) {
+        final plain = vault.plainOf(note.content);
+        if (plain == null) {
+          if (titleHit(note)) {
+            result.add(note);
+          }
+          continue;
+        }
+        if (titleHit(note) || _asciiFold(plain).contains(folded)) {
+          result.add(note);
+        }
+        continue;
+      }
+      result.add(note);
+    }
+    final seen = {for (final note in hits) note.id};
+    for (final note in await db.listEncryptedNotes()) {
+      if (seen.contains(note.id) || excluded.contains(note.id)) {
+        continue;
+      }
+      if (scope.isNotEmpty && !scope.contains(note.notebookId)) {
+        continue;
+      }
+      if (isNoteLocked(note.id)) {
+        if (titleHit(note)) {
+          result.add(note);
+        }
+        continue;
+      }
+      final plain = vault.plainOf(note.content);
+      if (plain == null) {
+        continue;
+      }
+      if (titleHit(note) || _asciiFold(plain).contains(folded)) {
+        result.add(note);
+      }
+    }
+    result.sort((a, b) => b.updateAt.compareTo(a.updateAt));
+    return result;
+  }
 
   Set<String> _allExcludedNoteIds() =>
       {for (final ids in searchNoteExclusions.values) ...ids};

@@ -2,6 +2,7 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 
+import '../data/content_cipher.dart';
 import '../state/app_state.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -53,6 +54,22 @@ class _ConflictPanelState extends State<ConflictPanel> {
   AppState get state => widget.state;
 
   int get _conflictCount => _pickLocal.length;
+
+  String? _displayOf(String text) => state.vault.plainOf(text);
+
+  bool get _blockedByEncryption {
+    for (final segment in _segments) {
+      final texts = segment['conflict'] == true
+          ? [segment['local'] as String? ?? '', segment['remote'] as String? ?? '']
+          : [segment['text'] as String? ?? ''];
+      for (final text in texts) {
+        if (ContentCipher.isEncrypted(text) && _displayOf(text) == null) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   Future<void> _resolve() async {
     setState(() => _resolving = true);
@@ -125,14 +142,18 @@ class _ConflictPanelState extends State<ConflictPanel> {
                 itemBuilder: (context, index) {
                   final segment = _segments[index];
                   if (segment['conflict'] != true) {
-                    return _stablePreview(t, segment['text'] as String? ?? '');
+                    final text = segment['text'] as String? ?? '';
+                    return _stablePreview(
+                        t, _displayOf(text) ?? '（加密内容，输入密码解锁后再裁决）');
                   }
                   final pickIndex = conflictIndex++;
+                  final local = segment['local'] as String? ?? '';
+                  final remote = segment['remote'] as String? ?? '';
                   return _conflictBlock(
                     t,
                     pickIndex,
-                    segment['local'] as String? ?? '',
-                    segment['remote'] as String? ?? '',
+                    _displayOf(local) ?? '（加密内容，输入密码解锁后再裁决）',
+                    _displayOf(remote) ?? '（加密内容，输入密码解锁后再裁决）',
                     remoteDevice,
                   );
                 },
@@ -164,7 +185,8 @@ class _ConflictPanelState extends State<ConflictPanel> {
                   ),
                   const SizedBox(width: spaceSm),
                   FilledButton(
-                    onPressed: _resolving ? null : _resolve,
+                    onPressed:
+                        _resolving || _blockedByEncryption ? null : _resolve,
                     child: Text(_resolving ? '合并中…' : '确认合并'),
                   ),
                 ],

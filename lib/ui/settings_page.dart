@@ -150,7 +150,7 @@ class _SettingsPageState extends State<SettingsPage> {
       subtitle: '启动与切后台后需输入密码，密码随同步在其它设备生效',
     );
     if (password != null) {
-      await state.setAppPassword(password);
+      await state.setAppPassword(password.password);
     }
   }
 
@@ -228,7 +228,7 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     try {
-      await state.createPrivacySpace(password);
+      await state.createPrivacySpace(password.password);
       if (mounted) {
         _snack('隐私空间已创建，锁屏输入新密码即可进入');
       }
