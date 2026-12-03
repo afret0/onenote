@@ -322,7 +322,7 @@ ThemeData buildInkTheme(
             fontFamily: sans,
             fontFamilyFallback: cjkSansFallback,
             fontWeight: FontWeight.w600),
-      ),
+      ).copyWith(mouseCursor: WidgetStateMouseCursor.clickable),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
@@ -332,13 +332,22 @@ ThemeData buildInkTheme(
             fontFamily: sans,
             fontFamilyFallback: cjkSansFallback,
             fontWeight: FontWeight.w600),
-      ),
+      ).copyWith(mouseCursor: WidgetStateMouseCursor.clickable),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         foregroundColor: tokens.inkMuted,
         minimumSize: const Size(44, 44),
-      ),
+      ).copyWith(mouseCursor: WidgetStateMouseCursor.clickable),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: const ButtonStyle(mouseCursor: WidgetStateMouseCursor.clickable),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: const ButtonStyle(mouseCursor: WidgetStateMouseCursor.clickable),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      mouseCursor: WidgetStateMouseCursor.clickable,
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: tokens.surface,
@@ -360,6 +369,7 @@ ThemeData buildInkTheme(
     listTileTheme: ListTileThemeData(
       iconColor: tokens.inkMuted,
       textColor: tokens.ink,
+      mouseCursor: WidgetStateMouseCursor.clickable,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMd)),
     ),
@@ -367,6 +377,7 @@ ThemeData buildInkTheme(
       fillColor: WidgetStateProperty.resolveWith((states) =>
           states.contains(WidgetState.selected) ? tokens.accent : null),
       checkColor: WidgetStatePropertyAll(tokens.onAccent),
+      mouseCursor: WidgetStateMouseCursor.clickable,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
     ),
   );

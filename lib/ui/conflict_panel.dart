@@ -271,60 +271,63 @@ class _ConflictPanelState extends State<ConflictPanel> {
       required String text,
       required bool selected,
       required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: _resolving ? null : onTap,
-      child: AnimatedContainer(
-        duration: motionFast,
-        padding: const EdgeInsets.all(spaceMd),
-        decoration: BoxDecoration(
-          color: selected ? t.accentSoft : t.surface,
-          borderRadius: BorderRadius.circular(radiusMd),
-          border: Border.all(
-            color: selected ? t.accent : t.hairline,
-            width: selected ? 1.6 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  selected
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_off,
-                  size: 16,
-                  color: selected ? t.accentText : t.inkMuted,
-                ),
-                const SizedBox(width: spaceXs),
-                Expanded(
-                  child: Text(title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context)
-                          .textTheme
-                          .labelMedium
-                          ?.copyWith(
-                              color: selected ? t.accentText : t.inkMuted)),
-                ),
-              ],
+    return MouseRegion(
+      cursor: _resolving ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: _resolving ? null : onTap,
+        child: AnimatedContainer(
+          duration: motionFast,
+          padding: const EdgeInsets.all(spaceMd),
+          decoration: BoxDecoration(
+            color: selected ? t.accentSoft : t.surface,
+            borderRadius: BorderRadius.circular(radiusMd),
+            border: Border.all(
+              color: selected ? t.accent : t.hairline,
+              width: selected ? 1.6 : 1,
             ),
-            const SizedBox(height: spaceSm),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  text.isEmpty ? '（删除了这段内容）' : text,
-                  style: TextStyle(
-                    fontSize: 16,
-                    height: 1.7,
-                    color: t.ink,
-                    fontFamily: 'JetBrainsMono',
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
+                    size: 16,
+                    color: selected ? t.accentText : t.inkMuted,
+                  ),
+                  const SizedBox(width: spaceXs),
+                  Expanded(
+                    child: Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelMedium
+                            ?.copyWith(
+                                color: selected ? t.accentText : t.inkMuted)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: spaceSm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    text.isEmpty ? '（删除了这段内容）' : text,
+                    style: TextStyle(
+                      fontSize: 16,
+                      height: 1.7,
+                      color: t.ink,
+                      fontFamily: 'JetBrainsMono',
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

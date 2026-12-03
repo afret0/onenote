@@ -97,6 +97,7 @@ class ScopeTile extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(radiusMd),
+            mouseCursor: SystemMouseCursors.click,
             overlayColor: dotColor == null
                 ? null
                 : WidgetStatePropertyAll(t.ink.withValues(alpha: 0.05)),
@@ -215,6 +216,7 @@ class NoteCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(radiusMd),
         child: InkWell(
           borderRadius: BorderRadius.circular(radiusMd),
+          mouseCursor: SystemMouseCursors.click,
           overlayColor: WidgetStatePropertyAll(t.ink.withValues(alpha: 0.05)),
           onTap: onTap,
           onSecondaryTapUp: onContext == null

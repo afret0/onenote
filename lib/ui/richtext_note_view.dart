@@ -631,6 +631,14 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     _editorFocus.requestFocus();
   }
 
+  bool get hasSearchOverlays => _replaceOpen;
+
+  bool dismissSearchOverlays() {
+    if (!_replaceOpen) return false;
+    _closeReplace();
+    return true;
+  }
+
   void _refreshFindMatches(int? preferred) {
     final document = _document;
     final needle = _findController.text;
@@ -1286,7 +1294,13 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
             },
           ),
         },
-        child: content,
+        child: CallbackShortcuts(
+          bindings: {
+            if (_replaceOpen)
+              const SingleActivator(LogicalKeyboardKey.escape): _closeReplace,
+          },
+          child: content,
+        ),
       ),
     );
   }

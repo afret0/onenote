@@ -168,6 +168,7 @@ class NoteTocRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(radiusSm),
         child: InkWell(
           borderRadius: BorderRadius.circular(radiusSm),
+          mouseCursor: SystemMouseCursors.click,
           overlayColor:
               WidgetStatePropertyAll(t.ink.withValues(alpha: 0.05)),
           onTap: onTap,

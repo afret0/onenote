@@ -118,6 +118,21 @@ class NoteViewState extends State<NoteView> {
     return _save(silent: true);
   }
 
+  bool dismissSearchOverlays() {
+    if (_note?.format == AppDb.noteFormatRichtext) {
+      return _richtextKey.currentState?.dismissSearchOverlays() ?? false;
+    }
+    if (_replaceOpen) {
+      _closeReplace();
+      return true;
+    }
+    if (_noteSearchOpen) {
+      _closeNoteSearch();
+      return true;
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1847,6 +1862,11 @@ class NoteViewState extends State<NoteView> {
           const SingleActivator(LogicalKeyboardKey.keyF, control: true):
               _openNoteSearch,
         },
+        if (_note?.format == AppDb.noteFormatRichtext &&
+            (_richtextKey.currentState?.hasSearchOverlays ?? false))
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            _richtextKey.currentState?.dismissSearchOverlays();
+          },
         if (_replaceOpen)
           const SingleActivator(LogicalKeyboardKey.escape): _closeReplace,
         if (_noteSearchOpen && !_editing)
@@ -2242,6 +2262,7 @@ class NoteViewState extends State<NoteView> {
         shadowColor: Colors.black54,
         child: InkWell(
           customBorder: const CircleBorder(),
+          mouseCursor: SystemMouseCursors.click,
           onTap: _scrollToTop,
           child: SizedBox(
             width: 44,
@@ -2264,6 +2285,7 @@ class NoteViewState extends State<NoteView> {
         shadowColor: Colors.black54,
         child: InkWell(
           customBorder: const CircleBorder(),
+          mouseCursor: SystemMouseCursors.click,
           onTap: _openTocSheet,
           child: SizedBox(
             width: 44,

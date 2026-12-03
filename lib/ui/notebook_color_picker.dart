@@ -253,6 +253,7 @@ class _PaletteSwatch extends StatelessWidget {
     final t = inkOf(context);
     return InkWell(
       borderRadius: BorderRadius.circular(radiusSm),
+      mouseCursor: SystemMouseCursors.click,
       onTap: onTap,
       child: Container(
         width: 32,

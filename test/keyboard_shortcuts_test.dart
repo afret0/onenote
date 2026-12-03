@@ -19,7 +19,9 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<(AppState, AppDb, Note)> seed(WidgetTester tester,
-      {String content = 'alpha', int Function()? clock}) async {
+      {String content = 'alpha',
+      int Function()? clock,
+      String format = AppDb.noteFormatMarkdown}) async {
     NativeTransport.debugOverride = NativeTransport.testing()
       ..invokeHandler = (call) async {
         if (call.method == 'initialize') {
@@ -47,7 +49,8 @@ void main() {
       now += 1000;
       final notebook = await db.createNotebook('work');
       now += 1000;
-      note = await db.createNote(notebook.id, title: 't', content: content);
+      note = await db.createNote(notebook.id,
+          title: 't', content: content, format: format);
       await state.init();
     });
     return (state, db, note);
@@ -486,6 +489,179 @@ void main() {
     await press(tester, LogicalKeyboardKey.escape);
     expect(replacePanel(), findsNothing);
     expect(tester.widget<TextField>(contentField()).focusNode!.hasFocus, isTrue);
+  });
+
+  testWidgets('esc exits search after opening a hit note', (tester) async {
+    wide(tester);
+    final (state, _, note) = await seed(tester, content: 'alpha beta');
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.keyF, meta: true);
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(find.text('搜索结果'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(NoteCard, 't'));
+    await tester.pumpAndSettle();
+    expect(state.openNoteId, note.id);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.text('搜索结果'), findsNothing);
+    expect(searchField(tester).controller!.text, isEmpty);
+  });
+
+  testWidgets('esc exits search with focus inside the note body',
+      (tester) async {
+    wide(tester);
+    final (state, _, note) = await seed(tester, content: 'alpha beta');
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.keyF, meta: true);
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    await tester.tap(find.widgetWithText(NoteCard, 't'));
+    await tester.pumpAndSettle();
+    expect(state.openNoteId, note.id);
+
+    final paragraph = find.descendant(
+        of: find.byType(NoteView),
+        matching:
+            find.byWidgetPredicate((w) => w is Text && w.textSpan != null));
+    await tester.tap(paragraph.first, warnIfMissed: false);
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.text('搜索结果'), findsNothing);
+    expect(searchField(tester).controller!.text, isEmpty);
+  });
+
+  testWidgets('esc closes note search bar when focus left the note subtree',
+      (tester) async {
+    wide(tester);
+    final (state, _, _) = await seed(tester, content: 'alpha beta');
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(NoteCard, 't'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.descendant(
+        of: find.byType(NoteView), matching: find.byIcon(Icons.search)));
+    await tester.pumpAndSettle();
+    await tester.enterText(hintField('搜索本篇笔记'), 'alpha');
+    await tester.pump();
+    expect(hintField('搜索本篇笔记'), findsOneWidget);
+
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<TextField>(hintField('搜索本篇笔记')).focusNode!.hasFocus,
+        isFalse);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(hintField('搜索本篇笔记'), findsNothing);
+  });
+
+  testWidgets('esc unwinds global search then note search bar in two presses',
+      (tester) async {
+    wide(tester);
+    final (state, _, _) = await seed(tester, content: 'alpha beta');
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.keyF, meta: true);
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    await tester.tap(find.widgetWithText(NoteCard, 't'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.descendant(
+        of: find.byType(NoteView), matching: find.byIcon(Icons.search)));
+    await tester.pumpAndSettle();
+    await tester.enterText(hintField('搜索本篇笔记'), 'beta');
+    await tester.pump();
+
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.text('搜索结果'), findsNothing);
+    expect(hintField('搜索本篇笔记'), findsOneWidget);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(hintField('搜索本篇笔记'), findsNothing);
+  });
+
+  testWidgets('esc closes richtext replace panel', (tester) async {
+    wide(tester);
+    final (state, _, note) = await seed(tester,
+        content: 'alpha beta', format: AppDb.noteFormatRichtext);
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(NoteCard, 't'));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(hintField('标题'), findsOneWidget);
+
+    await press(tester, LogicalKeyboardKey.keyR, meta: true);
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(hintField('查找（区分大小写）'), findsOneWidget);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(hintField('查找（区分大小写）'), findsNothing);
+  });
+
+  testWidgets('esc exits search while focus rests on the home node',
+      (tester) async {
+    wide(tester);
+    final (state, _, _) = await seed(tester, content: 'alpha beta');
+    await tester.pumpWidget(app(state));
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.keyF, meta: true);
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(find.text('搜索结果'), findsOneWidget);
+
+    final homeFocus = tester
+        .widgetList<Focus>(find.descendant(
+            of: find.byType(HomePage),
+            matching: find.byWidgetPredicate(
+                (w) => w is Focus && w.autofocus && w.focusNode != null)))
+        .first
+        .focusNode!;
+    homeFocus.requestFocus();
+    await tester.pump();
+    expect(homeFocus.hasFocus, isTrue);
+
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.text('搜索结果'), findsNothing);
+    expect(searchField(tester).controller!.text, isEmpty);
   });
 
   testWidgets('find panel paints match highlights and scrolls to far match',

@@ -1369,6 +1369,7 @@ class _SettingsPageState extends State<SettingsPage> {
             _SectionTitle('剪藏'),
             _SettingCard(children: [
               InkWell(
+                mouseCursor: SystemMouseCursors.click,
                 onTap: () => state.setClipEnabled(!state.clipEnabled),
                 borderRadius: BorderRadius.circular(radiusLg),
                 child: Padding(
@@ -1490,6 +1491,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _SectionTitle('关于'),
           _SettingCard(children: [
             InkWell(
+              mouseCursor: SystemMouseCursors.click,
               onTap: _onVersionTap,
               borderRadius: BorderRadius.circular(radiusLg),
               child: Padding(
@@ -1600,6 +1602,7 @@ class _SettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = inkOf(context);
     return InkWell(
+      mouseCursor: SystemMouseCursors.click,
       onTap: onTap,
       borderRadius: BorderRadius.circular(radiusLg),
       child: Padding(
@@ -1664,6 +1667,7 @@ class _SwitchRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = inkOf(context);
     return InkWell(
+      mouseCursor: SystemMouseCursors.click,
       onTap: () => onChanged(!value),
       borderRadius: BorderRadius.circular(radiusLg),
       child: Padding(

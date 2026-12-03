@@ -542,6 +542,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   }) {
     final t = inkOf(context);
     return InkWell(
+      mouseCursor: SystemMouseCursors.click,
       onTap: onTap,
       borderRadius: BorderRadius.circular(radiusLg),
       child: Padding(

@@ -456,19 +456,24 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _exitSearch() {
-    if (_searchHits == null &&
-        _searchController.text.isEmpty &&
-        !_searchFocus.hasFocus) {
+    if (_searchHits != null || _searchController.text.isNotEmpty) {
+      developer.log('hit, Esc 退出搜索模式');
+      _searchSeq++;
+      _searchController.clear();
+      _searchFocus.unfocus();
+      if (_homeFocus.context != null) {
+        _homeFocus.requestFocus();
+      }
+      setState(() => _searchHits = null);
       return;
     }
-    developer.log('hit, Esc 退出搜索模式');
-    _searchSeq++;
-    _searchController.clear();
-    _searchFocus.unfocus();
-    if (_homeFocus.context != null) {
-      _homeFocus.requestFocus();
+    if (_noteViewKey.currentState?.dismissSearchOverlays() ?? false) return;
+    if (_searchFocus.hasFocus) {
+      _searchFocus.unfocus();
+      if (_homeFocus.context != null) {
+        _homeFocus.requestFocus();
+      }
     }
-    setState(() => _searchHits = null);
   }
 
   Future<void> _searchChanged(String value) async {
@@ -666,24 +671,19 @@ class _HomePageState extends State<HomePage> {
             ),
           )),
         );
-        final guarded = CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): _exitSearch,
+        final guarded = PopScope(
+          canPop: isWide || openId == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) {
+              return;
+            }
+            if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+              Navigator.of(context).pop();
+              return;
+            }
+            _backToList();
           },
-          child: PopScope(
-            canPop: isWide || openId == null,
-            onPopInvokedWithResult: (didPop, _) {
-              if (didPop) {
-                return;
-              }
-              if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
-                Navigator.of(context).pop();
-                return;
-              }
-              _backToList();
-            },
-            child: scaffold,
-          ),
+          child: scaffold,
         );
         Widget wrapped = guarded;
         if (isDesktopWindow) {
@@ -701,6 +701,14 @@ class _HomePageState extends State<HomePage> {
             child: Focus(autofocus: true, focusNode: _homeFocus, child: wrapped),
           );
         }
+        // Esc 必须挂在 _homeFocus 外层：焦点交回 home 节点后，
+        // 挂在其内层的绑定不在派发链上，Esc 会全灭
+        wrapped = CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): _exitSearch,
+          },
+          child: wrapped,
+        );
         // 滚轮 PointerSignal 派发到最深的 Scrollable 即被 resolve，外层 Listener
         // 永远收不到；续租必须挂在 GestureBinding 的派发源头观测（不消费事件）
         return Listener(
@@ -1015,6 +1023,23 @@ class _HomePageState extends State<HomePage> {
                 '${list.length}',
                 style: Theme.of(context).textTheme.labelSmall,
               ),
+              if (!searching && !isTrash) ...[
+                const Spacer(),
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Semantics(
+                    button: true,
+                    label: '新建笔记',
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      iconSize: 16,
+                      onPressed: _newNote,
+                      icon: const Icon(Icons.add),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
