@@ -79,6 +79,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     state.onAppLocking = _flushOpenEdits;
+    state.onClipSaved = _onClipSaved;
     state.addListener(_refreshSearchHits);
     HardwareKeyboard.instance.addHandler(_renewAppLeaseOnKey);
     GestureBinding.instance.pointerRouter
@@ -102,6 +103,12 @@ class _HomePageState extends State<HomePage> {
     await _noteViewKey.currentState?.flushEdits();
   }
 
+  void _onClipSaved(String message) {
+    if (mounted) {
+      _snack(message);
+    }
+  }
+
   @override
   void dispose() {
     GestureBinding.instance.pointerRouter
@@ -109,6 +116,9 @@ class _HomePageState extends State<HomePage> {
     HardwareKeyboard.instance.removeHandler(_renewAppLeaseOnKey);
     if (state.onAppLocking == _flushOpenEdits) {
       state.onAppLocking = null;
+    }
+    if (state.onClipSaved == _onClipSaved) {
+      state.onClipSaved = null;
     }
     state.removeListener(_refreshSearchHits);
     _searchController.dispose();

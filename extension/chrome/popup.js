@@ -1,5 +1,6 @@
 const DEFAULT_PORT = 41190;
 const REQUEST_TIMEOUT_MS = 15000;
+const SCREENSHOT_TIMEOUT_MS = 180000;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
 const ui = {
@@ -13,7 +14,6 @@ const ui = {
   clipFullpage: document.getElementById('clipFullpage'),
   clipShot: document.getElementById('clipShot'),
   clipBookmark: document.getElementById('clipBookmark'),
-  shotFile: document.getElementById('shotFile'),
   result: document.getElementById('result'),
   openSettings: document.getElementById('openSettings'),
   closeSettings: document.getElementById('closeSettings'),
@@ -60,7 +60,7 @@ async function api(path, options = {}) {
     method: options.method || 'GET',
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(options.timeoutMs || REQUEST_TIMEOUT_MS),
   });
   const text = await response.text();
   let payload = null;
@@ -126,43 +126,6 @@ function blobToBase64(blob) {
   });
 }
 
-async function readClipboardImage() {
-  try {
-    const items = await navigator.clipboard.read();
-    for (const item of items) {
-      const type = item.types.find((t) => t.startsWith('image/'));
-      if (type) {
-        const blob = await item.getType(type);
-        const ext = (type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-        return { blob, mime: type, name: `截图.${ext}` };
-      }
-    }
-  } catch (err) {
-    return null;
-  }
-  return null;
-}
-
-function pickImageFile() {
-  return new Promise((resolve) => {
-    const input = ui.shotFile;
-    const done = (value) => {
-      input.removeEventListener('change', onChange);
-      input.removeEventListener('cancel', onCancel);
-      input.value = '';
-      resolve(value);
-    };
-    const onChange = () => {
-      const file = input.files && input.files[0];
-      done(file ? { blob: file, mime: file.type || 'image/png', name: file.name } : null);
-    };
-    const onCancel = () => done(null);
-    input.addEventListener('change', onChange);
-    input.addEventListener('cancel', onCancel);
-    input.click();
-  });
-}
-
 async function sendClip(body) {
   const { payload } = await api('/clips', {
     method: 'POST',
@@ -190,32 +153,27 @@ async function clipShot() {
   busy = true;
   setActionsEnabled(false);
   setStatus('已连接应用', 'ok');
-  setResult(ui.result, '正在剪藏截图…');
+  setResult(ui.result, '已进入系统截图：拖选区域后自动存入应用，按 Esc 取消');
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    let image = await readClipboardImage();
-    if (!image) {
-      image = await pickImageFile();
-    }
-    if (!image) {
-      throw new Error('没有可剪藏的截图：请先截图到剪贴板（⌘⌃⇧4）或选择图片文件');
-    }
-    if (image.blob.size > MAX_ATTACHMENT_BYTES) {
-      throw new Error('截图超过 20MB 上限');
-    }
-    const data = await blobToBase64(image.blob);
-    const sourceUrl = tab && tab.url ? tab.url : undefined;
-    await sendClip({
-      notebookId: requireNotebook(),
-      title: titleFor(tab),
-      markdown: '',
-      sourceUrl,
-      attachment: {
-        name: sanitizeName(image.name),
-        mime: image.mime,
-        data,
+    const { payload } = await api('/screenshot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      timeoutMs: SCREENSHOT_TIMEOUT_MS,
+      body: {
+        notebookId: requireNotebook(),
+        title: titleFor(tab),
+        sourceUrl: tab && tab.url ? tab.url : undefined,
       },
     });
+    if (payload && payload.cancelled) {
+      setResult(ui.result, '已取消截图，未剪藏');
+    } else {
+      config.lastNotebookId = payload.notebookId;
+      await chrome.storage.local.set({ lastNotebookId: payload.notebookId });
+      const name = ui.notebookSelect.selectedOptions[0]?.textContent || '笔记本';
+      setResult(ui.result, `已存入「${name}」：${payload.title || '无标题'}`, 'ok');
+    }
   } catch (err) {
     setResult(ui.result, friendlyError(err), 'bad');
   } finally {

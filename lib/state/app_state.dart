@@ -152,6 +152,8 @@ class AppState extends ChangeNotifier {
   static const _leaseForever = 9007199254740991;
   VoidCallback? lockHandler;
   Future<void> Function()? onAppLocking;
+
+  void Function(String message)? onClipSaved;
   Future<void> Function()? destroyChildSpaceHandler;
   VoidCallback? switchSpaceHandler;
 

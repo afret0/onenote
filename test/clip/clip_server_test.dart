@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/clip/clip_server.dart';
+import 'package:onenote/clip/screenshot_capture.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/state/app_state.dart';
 
@@ -329,5 +331,137 @@ void main() {
       await request.close();
     }, throwsA(isA<SocketException>()));
     refused.close(force: true);
+  });
+
+  test('screenshot capture stores image note and fires saved notice',
+      () async {
+    now += 1000;
+    final work = await db.createNotebook('工作');
+    await state.refresh();
+    final bytes = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]);
+    final id = sha256.convert(bytes).toString();
+    var calls = 0;
+    ScreenshotCapture.captureOverride = () async {
+      calls++;
+      return bytes;
+    };
+    addTearDown(() => ScreenshotCapture.captureOverride = null);
+    final notices = <String>[];
+    state.onClipSaved = notices.add;
+    addTearDown(() => state.onClipSaved = null);
+
+    now += 1000;
+    final (status, text, _) = await hit('POST', '/screenshot',
+        token: state.clipToken,
+        body: {
+          'notebookId': work.id,
+          'title': '示例页面',
+          'sourceUrl': 'https://example.com/shot',
+        });
+    expect(status, 200);
+    expect(calls, 1);
+    final payload = jsonDecode(text) as Map;
+    final note = await db.getNote(payload['id'] as String);
+    expect(note.title, '示例页面');
+    final ref = RegExp(r'!\[截图_\d+\.png\]\(onenote-asset://' + id + r'\)');
+    expect(note.content,
+        matches('^<https://example.com/shot>\n\n${ref.pattern}\$'));
+    expect(await state.attachments!.read(id), bytes);
+    expect(notices, hasLength(1));
+    expect(notices.single, contains('工作'));
+    expect(notices.single, contains('示例页面'));
+  });
+
+  test('screenshot cancel creates nothing and reports cancelled', () async {
+    now += 1000;
+    final work = await db.createNotebook('工作');
+    await state.refresh();
+    ScreenshotCapture.captureOverride = () async => null;
+    addTearDown(() => ScreenshotCapture.captureOverride = null);
+
+    now += 1000;
+    final (status, text, _) = await hit('POST', '/screenshot',
+        token: state.clipToken,
+        body: {'notebookId': work.id, 'title': '取消'});
+    expect(status, 200);
+    expect((jsonDecode(text) as Map)['cancelled'], isTrue);
+    await state.refresh();
+    expect(state.notes, isEmpty);
+  });
+
+  test('screenshot requires token and validates payload', () async {
+    now += 1000;
+    final work = await db.createNotebook('工作');
+    await state.refresh();
+    var calls = 0;
+    ScreenshotCapture.captureOverride = () async {
+      calls++;
+      return Uint8List.fromList([1]);
+    };
+    addTearDown(() => ScreenshotCapture.captureOverride = null);
+
+    final (denied, _, _) = await hit('POST', '/screenshot',
+        body: {'notebookId': work.id, 'title': 'x'});
+    expect(denied, 401);
+
+    final (missing, _, _) = await hit('POST', '/screenshot',
+        token: state.clipToken, body: {'notebookId': work.id});
+    expect(missing, 400);
+
+    final (noNotebook, _, _) = await hit('POST', '/screenshot',
+        token: state.clipToken,
+        body: {'notebookId': 'ghost', 'title': 'x'});
+    expect(noNotebook, 404);
+    expect(calls, 0);
+  });
+
+  test('screenshot rejects locked notebook before launching capture',
+      () async {
+    now += 1000;
+    final work = await db.createNotebook('工作');
+    await state.setNotebookPassword(work.id, 'pw');
+    await state.refresh();
+    state.lockApp();
+    var calls = 0;
+    ScreenshotCapture.captureOverride = () async {
+      calls++;
+      return Uint8List.fromList([1]);
+    };
+    addTearDown(() => ScreenshotCapture.captureOverride = null);
+
+    now += 1000;
+    final (status, _, _) = await hit('POST', '/screenshot',
+        token: state.clipToken,
+        body: {'notebookId': work.id, 'title': '锁'});
+    expect(status, 403);
+    expect(calls, 0);
+  });
+
+  test('concurrent screenshot is rejected while capture is in flight',
+      () async {
+    now += 1000;
+    final work = await db.createNotebook('工作');
+    await state.refresh();
+    final started = Completer<void>();
+    final release = Completer<void>();
+    ScreenshotCapture.captureOverride = () async {
+      started.complete();
+      await release.future;
+      return null;
+    };
+    addTearDown(() => ScreenshotCapture.captureOverride = null);
+
+    final first = hit('POST', '/screenshot',
+        token: state.clipToken,
+        body: {'notebookId': work.id, 'title': '进行中'});
+    await started.future;
+    final (busyStatus, _, _) = await hit('POST', '/screenshot',
+        token: state.clipToken,
+        body: {'notebookId': work.id, 'title': '插队'});
+    expect(busyStatus, 409);
+    release.complete();
+    final (firstStatus, firstText, _) = await first;
+    expect(firstStatus, 200);
+    expect((jsonDecode(firstText) as Map)['cancelled'], isTrue);
   });
 }
