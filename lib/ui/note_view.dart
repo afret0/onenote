@@ -86,6 +86,7 @@ class NoteViewState extends State<NoteView> {
   bool _tocVisible = true;
   int _tocActive = -1;
   final GlobalKey _renderViewportKey = GlobalKey();
+  final GlobalKey _renderMetaKey = GlobalKey();
   final GlobalKey _navAreaKey = GlobalKey();
   final GlobalKey _navKey = GlobalKey();
   Size _navSize = const Size(200, 52);
@@ -502,7 +503,11 @@ class NoteViewState extends State<NoteView> {
     final bottom = top + viewport.size.height;
     final estimate = fraction * text.length;
     final blocks = <(double, String)>[];
+    final metaObject = _renderMetaKey.currentContext?.findRenderObject();
     void visit(RenderObject node) {
+      if (node == metaObject) {
+        return;
+      }
       if (node is RenderParagraph || node is RenderEditable) {
         final box = node as RenderBox;
         if (box.hasSize) {
@@ -1681,7 +1686,10 @@ class NoteViewState extends State<NoteView> {
                                         spaceLg, 0, spaceLg, spaceLg),
                                     child: SizedBox(
                                       height: _noteHeaderActionHeight,
-                                      child: _metaRow(note),
+                                      child: KeyedSubtree(
+                                        key: _renderMetaKey,
+                                        child: _metaRow(note),
+                                      ),
                                     ),
                                   ),
                                   if (_contentNoKey)

@@ -139,6 +139,42 @@ void main() {
     expect(editPosition.pixels, lessThan(editPosition.maxScrollExtent));
   });
 
+  testWidgets('meta row text matching a body substring does not hijack the edit anchor',
+      (tester) async {
+    final content = '# buffer\n\n'
+        '- [ ] 邮政\n\n'
+        '- [x] 农业\n\n'
+        '# 工具\n\n'
+        'localsen 嵌入到 gadou\n\n'
+        '# hayo 新增配置 提示词\n\n'
+        '${List.generate(12, (i) => '段$i 请按照 /Users/afreto/mine/keke/infrastructure/config 路径下的代码逻辑实现 same$i').join('\n\n')}';
+    final (state, note) = await seed(tester, content);
+    await tester.runAsync(() async {
+      await state.db.renameNotebook(note.notebookId, 'afreto');
+      await state.refresh();
+    });
+    await tester.pumpWidget(app(state, note));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+
+    final caret = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .firstWhere((f) => f.expands)
+        .controller!
+        .selection
+        .baseOffset;
+    expect(caret, content.indexOf('buffer'));
+
+    final editPosition = tester
+        .widgetList<EditableText>(find.byType(EditableText))
+        .firstWhere((e) => e.maxLines == null)
+        .scrollController!
+        .position;
+    expect(editPosition.pixels, lessThan(editPosition.maxScrollExtent * 0.5));
+  });
+
   testWidgets('entering edit on a narrow pane keeps the visible line at the same height',
       (tester) async {
     final buf = StringBuffer();
