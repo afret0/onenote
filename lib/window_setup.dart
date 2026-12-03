@@ -8,6 +8,7 @@ import 'package:nativeapi/nativeapi.dart' as na;
 import 'package:window_manager/window_manager.dart';
 
 import 'data/app_db.dart';
+import 'data/decrypt_cache.dart';
 import 'window_metrics.dart';
 
 const windowResizeSaveDelay = Duration(milliseconds: 800);
@@ -77,6 +78,8 @@ class WindowSizeController {
         event is WindowMinimizedEvent ||
         event is WindowEnteredFullScreenEvent) {
       _saveTimer?.cancel();
+    } else if (event is WindowClosedEvent) {
+      unawaited(DecryptCache.wipeAllCaches());
     }
   }
 

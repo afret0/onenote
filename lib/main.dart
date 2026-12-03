@@ -1,10 +1,12 @@
 import 'dart:developer' as developer;
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
 import 'data/app_log.dart';
 import 'data/container_migration.dart';
+import 'data/decrypt_cache.dart';
 import 'data/font_store.dart';
 import 'data/password_lock.dart';
 import 'lock/background_lock.dart';
@@ -32,6 +34,15 @@ Future<void> main() async {
   };
   SyntheticPaste.install();
   await migrateLegacyMacContainer();
+  await DecryptCache.wipeAllCaches();
+  if (isDesktopWindow) {
+    for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
+      signal.watch().listen((_) async {
+        await DecryptCache.wipeAllCaches();
+        exit(0);
+      });
+    }
+  }
   final db = AppDb(AppDb.openExecutor());
   await db.purgeExpired();
   WindowSizeController? windowController;

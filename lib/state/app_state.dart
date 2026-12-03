@@ -11,6 +11,7 @@ import '../clip/clip_server.dart';
 import '../data/app_db.dart';
 import '../data/app_log.dart';
 import '../data/attachment_store.dart';
+import '../data/decrypt_cache.dart';
 import '../data/backup.dart';
 import '../data/bg_shape_kinds.dart';
 import '../data/bg_theme.dart';
@@ -50,7 +51,8 @@ class AppState extends ChangeNotifier {
       this.spaceId,
       AppDb? globalDb})
       : globalDb = globalDb ?? db {
-    vault = ContentVault(db, attachments: () => attachments);
+    vault = ContentVault(db,
+        attachments: () => attachments, diskCache: () => decryptCache);
     sync = SyncEngine(db,
         attachments: () => attachments,
         storeOverride: syncStoreOverride,
@@ -103,6 +105,7 @@ class AppState extends ChangeNotifier {
   late final ContentVault vault;
 
   AttachmentStore? attachments;
+  DecryptCache? decryptCache;
   final Map<String, ScopedAttachments> _scopedStores = {};
   BackupStore? backups;
   LocalFontStore? fonts;
@@ -165,6 +168,7 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     if (!kIsWeb) {
       attachments = await AttachmentStore.open(spaceId: spaceId);
+      decryptCache = await DecryptCache.open(spaceId: spaceId);
       await purgeAttachments();
       backups = await BackupStore.open();
       unawaited(runDailyBackup());
@@ -839,6 +843,7 @@ class AppState extends ChangeNotifier {
     }
     await _pullBeforeWrite('deletePrivacySpace');
     await sync.destroyPrivacySpaceData(ref.id);
+    await (await DecryptCache.open(spaceId: ref.id)).wipeAll();
     await BioBinding.clear(globalDb, BioBinding.appKey(ref.id));
     final cleared = PrivacySpaceRef.clearedAt(db.clock());
     await db.setSetting(AppDb.privacySpaceKey, cleared.encode());

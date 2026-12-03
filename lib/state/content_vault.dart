@@ -5,19 +5,26 @@ import 'package:flutter/foundation.dart';
 import '../data/app_db.dart';
 import '../data/attachment_store.dart';
 import '../data/content_cipher.dart';
+import '../data/decrypt_cache.dart';
 import '../data/password_lock.dart';
 
 class ContentVault {
   ContentVault(this.db,
       {AttachmentStore? Function()? attachments,
-      int plainAssetCacheMaxBytes = 32 * 1024 * 1024})
+      DecryptCache? Function()? diskCache,
+      int plainAssetCacheMaxBytes = 32 * 1024 * 1024,
+      int diskCacheMaxBytes = DecryptCache.defaultMaxBytes})
       : _attachments = attachments ?? (() => null),
-        _cacheMax = plainAssetCacheMaxBytes;
+        _disk = diskCache ?? (() => null),
+        _cacheMax = plainAssetCacheMaxBytes,
+        _diskMax = diskCacheMaxBytes;
 
   final AppDb db;
   final AttachmentStore? Function() _attachments;
+  final DecryptCache? Function() _disk;
   final Map<String, List<Uint8List>> _keys = {};
   final int _cacheMax;
+  final int _diskMax;
   final Map<String, Uint8List> _plainAssets = {};
   int _plainAssetBytes = 0;
   final Set<String> _warming = {};
@@ -150,7 +157,7 @@ class ContentVault {
   }
 
   Future<bool> unsealNote(String noteId) async {
-    _dropAssetCache('note:$noteId');
+    await _dropAssetCache('note:$noteId');
     final note = await db.findNote(noteId);
     if (note == null) {
       return false;
@@ -330,7 +337,7 @@ class ContentVault {
   }
 
   Future<void> unsealScope(String scope) async {
-    _dropAssetCache(scope);
+    await _dropAssetCache(scope);
     var unsealed = 0;
     for (final note in await db.listAllNotes()) {
       if (ContentCipher.scopeOf(note.content) != scope) {
@@ -497,12 +504,25 @@ class ContentVault {
     }
   }
 
-  void _dropAssetCache(String scope) {
+  Future<void> _dropAssetCache(String scope) async {
     final prefix =
         '${AttachmentStore.encPrefix}${ContentCipher.scopeDir(scope)}/';
     for (final key
         in _plainAssets.keys.where((k) => k.startsWith(prefix)).toList()) {
       _plainAssetBytes -= _plainAssets.remove(key)!.length;
+    }
+    await _disk()?.dropPrefix(prefix);
+  }
+
+  Future<void> _putDisk(String key, Uint8List bytes) async {
+    final disk = _disk();
+    if (disk == null) {
+      return;
+    }
+    try {
+      await disk.put(key, bytes, maxBytes: _diskMax);
+    } catch (e) {
+      developer.log('fail, 解密附件写硬盘缓存失败, key: $key, err: $e');
     }
   }
 
@@ -530,6 +550,13 @@ class ContentVault {
         if (scope == null || !hasKey(scope)) {
           continue;
         }
+        final disk = _disk();
+        final fromDisk = disk == null ? null : await disk.get(assetKey);
+        if (fromDisk != null) {
+          _putAsset(assetKey, fromDisk);
+          warmed++;
+          continue;
+        }
         final sealed = await store.readKey(assetKey);
         if (sealed == null) {
           continue;
@@ -537,6 +564,7 @@ class ContentVault {
         final bytes = await _decryptBytesAny(scope, sealed);
         if (bytes != null) {
           _putAsset(assetKey, bytes);
+          await _putDisk(assetKey, bytes);
           warmed++;
         }
       }
@@ -568,12 +596,22 @@ class ContentVault {
           return cached;
         }
         final scope = _scopeOfKey(assetKey);
+        if (scope != null && hasKey(scope)) {
+          final fromDisk = await _disk()?.get(assetKey);
+          if (fromDisk != null) {
+            _putAsset(assetKey, fromDisk);
+            developer.log(
+                'hit, 解密附件命中硬盘缓存, key: $assetKey, size: ${fromDisk.length}');
+            return fromDisk;
+          }
+        }
         final sealed = await store.readKey(assetKey);
         final bytes = sealed == null || scope == null
             ? null
             : await _decryptBytesAny(scope, sealed);
         if (bytes != null) {
           _putAsset(assetKey, bytes);
+          await _putDisk(assetKey, bytes);
           return bytes;
         }
       }

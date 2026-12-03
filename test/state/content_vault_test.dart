@@ -297,6 +297,72 @@ void main() {
     expect(small.isAssetCached('${AttachmentStore.encPrefix}notebook_${nb.id}/$b'), isTrue);
   });
 
+  test('内存淘汰后硬盘缓存接管, 加密份删除仍秒读', () async {
+    final nb = await db.createNotebook('lock');
+    final bytes = Uint8List.fromList(List.generate(64, (i) => i));
+    final sha = await state.attachments!.save(bytes, 'pic.png');
+    final note = await seed(
+        nb, 'n', AttachmentStore.imageMarkdown(sha, 'pic.png'));
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    final encKey = '${AttachmentStore.encPrefix}notebook_${nb.id}/$sha';
+    final cache = state.decryptCache!;
+    final tiny = ContentVault(db,
+        attachments: () => state.attachments,
+        diskCache: () => cache,
+        plainAssetCacheMaxBytes: 1);
+    await tiny.remember('notebook:${nb.id}', 'nb-pass',
+        PasswordLock.parse((await db.findNotebook(nb.id))!.lock!)!);
+    final scoped = ScopedAttachments(tiny, note.id, state.attachments!);
+    expect(await scoped.read(sha), bytes);
+    expect(tiny.isAssetCached(encKey), isFalse);
+    expect(await cache.contains(encKey), isTrue);
+    await state.attachments!.keyFileOf(encKey).delete();
+    expect(await scoped.read(sha), bytes);
+  });
+
+  test('移除密码清除硬盘缓存', () async {
+    final nb = await db.createNotebook('lock');
+    final bytes = Uint8List.fromList(List.generate(64, (i) => i));
+    final sha = await state.attachments!.save(bytes, 'pic.png');
+    final note = await seed(
+        nb, 'n', AttachmentStore.imageMarkdown(sha, 'pic.png'));
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    final encKey = '${AttachmentStore.encPrefix}notebook_${nb.id}/$sha';
+    expect(await state.attachmentsFor(note.id)!.read(sha), bytes);
+    expect(await state.decryptCache!.contains(encKey), isTrue);
+    await state.removeNotebookPassword(nb.id);
+    expect(await state.decryptCache!.contains(encKey), isFalse);
+  });
+
+  test('预解密优先提升硬盘缓存, 加密份缺失仍可预热', () async {
+    final nb = await db.createNotebook('lock');
+    final bytes = Uint8List.fromList(List.generate(64, (i) => i));
+    final sha = await state.attachments!.save(bytes, 'pic.png');
+    final note = await seed(
+        nb, 'n', AttachmentStore.imageMarkdown(sha, 'pic.png'));
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    final encKey = '${AttachmentStore.encPrefix}notebook_${nb.id}/$sha';
+    expect(await state.attachmentsFor(note.id)!.read(sha), bytes);
+    await state.attachments!.keyFileOf(encKey).delete();
+    final restarted = AppState(db);
+    addTearDown(restarted.dispose);
+    await restarted.init();
+    await restarted.refresh();
+    await restarted.vault.remember('notebook:${nb.id}', 'nb-pass',
+        PasswordLock.parse((await db.findNotebook(nb.id))!.lock!)!);
+    await restarted.noteForView(note.id);
+    for (var i = 0;
+        i < 100 && !restarted.vault.isAssetCached(encKey);
+        i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(restarted.vault.isAssetCached(encKey), isTrue);
+    expect(await restarted.attachmentsFor(note.id)!.read(sha), bytes);
+  });
+
   test('回收站笔记随锁域加密, 解锁后可见', () async {
     final nb = await db.createNotebook('work');
     final note = await seed(nb, 'trashed', 'trash secret');
