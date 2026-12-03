@@ -129,25 +129,43 @@ class _NotebookSearchDialogState extends State<_NotebookSearchDialog> {
                 ],
               ),
               const SizedBox(height: spaceSm),
-              TextField(
-                controller: _controller,
-                focusNode: _focus,
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: '搜索笔记标题与正文',
-                  prefixIcon: const Icon(Icons.search, size: 18),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(radiusMd),
-                  ),
+              TextSelectionTheme(
+                data: TextSelectionThemeData(
+                  cursorColor: readableOn(
+                      Color(widget.notebook.color), t.surface),
+                  selectionColor: readableOn(
+                          Color(widget.notebook.color), t.surface,
+                          ratio: 3)
+                      .withValues(alpha: 0.4),
                 ),
-                onChanged: _onChanged,
-                onSubmitted: (value) {
-                  final query = value.trim();
-                  if (query.isNotEmpty) {
-                    _debounce?.cancel();
-                    _run(query);
-                  }
-                },
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '搜索笔记标题与正文',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(radiusMd),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(radiusMd),
+                      borderSide: BorderSide(
+                        color: readableOn(
+                            Color(widget.notebook.color), t.surface),
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                  onChanged: _onChanged,
+                  onSubmitted: (value) {
+                    final query = value.trim();
+                    if (query.isNotEmpty) {
+                      _debounce?.cancel();
+                      _run(query);
+                    }
+                  },
+                ),
               ),
               const SizedBox(height: spaceSm),
               Flexible(

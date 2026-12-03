@@ -231,6 +231,49 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('本篇搜索框与单本搜索弹窗强调色跟随笔记本主题色', (tester) async {
+    wide(tester);
+    final (state, _, note) = await seed(tester);
+    await tester.runAsync(() async {
+      await state.setNotebookColor(note.notebookId, 0xFFF59E0B);
+    });
+    await tester.pumpWidget(homeApp(state));
+    await tester.pumpAndSettle();
+    final t = Theme.of(tester.element(find.byType(NoteView)))
+        .extension<InkTokens>()!;
+    final tint = Color(state.notebookColor(note.notebookId));
+    final ink = readableOn(tint, t.surface);
+    expect(ink, isNot(t.accent));
+
+    await tester.tap(find.descendant(
+        of: find.byType(NoteView), matching: find.byIcon(Icons.search)));
+    await tester.pumpAndSettle();
+    final barField = hintField('搜索本篇笔记');
+    final barBorder = (tester.widget<TextField>(barField).decoration
+        as InputDecoration)
+        .focusedBorder as OutlineInputBorder;
+    expect(barBorder.borderSide.color, ink);
+    final barTheme = tester.widget<TextSelectionTheme>(find
+        .ancestor(of: barField, matching: find.byType(TextSelectionTheme))
+        .first);
+    expect(barTheme.data.cursorColor, ink);
+    expect(barTheme.data.selectionColor,
+        readableOn(tint, t.surface, ratio: 3).withValues(alpha: 0.4));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ScopeTile, 'work'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '搜索'));
+    await tester.pumpAndSettle();
+    final dialogBorder = (tester
+            .widget<TextField>(hintField('搜索笔记标题与正文'))
+            .decoration as InputDecoration)
+        .focusedBorder as OutlineInputBorder;
+    expect(dialogBorder.borderSide.color, ink);
+  });
+
   testWidgets('空正文加密笔记输对密码后解锁卡片消失', (tester) async {
     wide(tester);
     final (state, db, note) = await seed(tester, content: '');

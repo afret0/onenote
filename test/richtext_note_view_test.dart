@@ -118,4 +118,36 @@ void main() {
     expect(selection, isNotNull);
     expect(selection!.isCollapsed, isFalse);
   });
+
+  testWidgets('富文本查找面板强调色跟随笔记本主题色', (tester) async {
+    final (_, state, _, richtext) = await seed(tester);
+    await tester.runAsync(() async {
+      await state.setNotebookColor(richtext.notebookId, 0xFFF59E0B);
+    });
+    await pumpNote(tester, state, richtext.id);
+    await tester.tap(find.descendant(
+        of: find.byType(RichTextNoteView),
+        matching: find.byIcon(Icons.search)));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    final field = find.byWidgetPredicate((w) =>
+        w is TextField &&
+        w.decoration is InputDecoration &&
+        (w.decoration as InputDecoration).hintText == '查找（区分大小写）');
+    expect(field, findsOneWidget);
+    final t = Theme.of(tester.element(find.byType(RichTextNoteView)))
+        .extension<InkTokens>()!;
+    final ink =
+        readableOn(Color(state.notebookColor(richtext.notebookId)), t.paper);
+    final border = (tester.widget<TextField>(field).decoration
+        as InputDecoration)
+        .focusedBorder as OutlineInputBorder;
+    expect(border.borderSide.color, ink);
+    final button =
+        tester.widget<TextButton>(find.widgetWithText(TextButton, '替换'));
+    expect(button.style!.foregroundColor!.resolve({}), ink);
+  });
 }

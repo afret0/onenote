@@ -1458,56 +1458,81 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   Widget _replacePanel(InkTokens t, Color tint) {
+    final ink = readableOn(tint, t.paper);
+    final sel =
+        readableOn(tint, t.paper, ratio: 3).withValues(alpha: 0.4);
+    final focusedBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(radiusMd),
+      borderSide: BorderSide(color: ink, width: 1.5),
+    );
+    final linkStyle = ButtonStyle(
+      foregroundColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.disabled)
+              ? t.ink.withValues(alpha: 0.38)
+              : ink),
+    );
     return Container(
       decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: t.hairline))),
       padding: const EdgeInsets.symmetric(horizontal: spaceMd, vertical: spaceSm),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 180,
-            child: TextField(
-              controller: _findController,
-              focusNode: _findFocus,
-              onChanged: (_) => _refreshFindMatches(0),
-              style: TextStyle(fontSize: 13 * t.fontScale, color: t.ink),
-              decoration: InputDecoration(
-                hintText: '查找（区分大小写）',
-                isDense: true,
-                suffixText: _findMatches.isEmpty
-                    ? null
-                    : '${_findIndex + 1}/${_findMatches.length}',
+      child: TextSelectionTheme(
+        data: TextSelectionThemeData(cursorColor: ink, selectionColor: sel),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 180,
+              child: TextField(
+                controller: _findController,
+                focusNode: _findFocus,
+                onChanged: (_) => _refreshFindMatches(0),
+                style: TextStyle(fontSize: 13 * t.fontScale, color: t.ink),
+                decoration: InputDecoration(
+                  hintText: '查找（区分大小写）',
+                  isDense: true,
+                  focusedBorder: focusedBorder,
+                  suffixText: _findMatches.isEmpty
+                      ? null
+                      : '${_findIndex + 1}/${_findMatches.length}',
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: spaceSm),
-          IconButton(
-            onPressed: () => _stepFind(-1),
-            icon: const Icon(Icons.keyboard_arrow_up, size: 18),
-          ),
-          IconButton(
-            onPressed: () => _stepFind(1),
-            icon: const Icon(Icons.keyboard_arrow_down, size: 18),
-          ),
-          const SizedBox(width: spaceSm),
-          SizedBox(
-            width: 180,
-            child: TextField(
-              controller: _replaceController,
-              style: TextStyle(fontSize: 13 * t.fontScale, color: t.ink),
-              decoration:
-                  const InputDecoration(hintText: '替换为', isDense: true),
+            const SizedBox(width: spaceSm),
+            IconButton(
+              onPressed: () => _stepFind(-1),
+              icon: const Icon(Icons.keyboard_arrow_up, size: 18),
             ),
-          ),
-          const SizedBox(width: spaceSm),
-          TextButton(onPressed: _replaceCurrent, child: const Text('替换')),
-          TextButton(onPressed: _replaceAll, child: const Text('全部替换')),
-          const Spacer(),
-          IconButton(
-            onPressed: _closeReplace,
-            icon: const Icon(Icons.close, size: 18),
-          ),
-        ],
+            IconButton(
+              onPressed: () => _stepFind(1),
+              icon: const Icon(Icons.keyboard_arrow_down, size: 18),
+            ),
+            const SizedBox(width: spaceSm),
+            SizedBox(
+              width: 180,
+              child: TextField(
+                controller: _replaceController,
+                style: TextStyle(fontSize: 13 * t.fontScale, color: t.ink),
+                decoration: InputDecoration(
+                    hintText: '替换为',
+                    isDense: true,
+                    focusedBorder: focusedBorder),
+              ),
+            ),
+            const SizedBox(width: spaceSm),
+            TextButton(
+                onPressed: _replaceCurrent,
+                style: linkStyle,
+                child: const Text('替换')),
+            TextButton(
+                onPressed: _replaceAll,
+                style: linkStyle,
+                child: const Text('全部替换')),
+            const Spacer(),
+            IconButton(
+              onPressed: _closeReplace,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
       ),
     );
   }

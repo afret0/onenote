@@ -1918,6 +1918,10 @@ class NoteViewState extends State<NoteView> {
   }
 
   Widget _noteSearchBar(InkTokens t) {
+    final tint = Color(state.notebookColor(_note!.notebookId));
+    final ink = readableOn(tint, t.surface);
+    final sel =
+        readableOn(tint, t.surface, ratio: 3).withValues(alpha: 0.4);
     return Container(
       decoration: BoxDecoration(
         color: t.surface,
@@ -1930,21 +1934,29 @@ class NoteViewState extends State<NoteView> {
           Icon(Icons.search, size: 18, color: t.inkMuted),
           const SizedBox(width: spaceSm),
           Expanded(
-            child: TextField(
-              controller: _noteSearchController,
-              focusNode: _noteSearchFocus,
-              style: Theme.of(context).textTheme.bodyMedium,
-              decoration: const InputDecoration(
-                isDense: true,
-                hintText: '搜索本篇笔记',
-                border: InputBorder.none,
+            child: TextSelectionTheme(
+              data: TextSelectionThemeData(
+                  cursorColor: ink, selectionColor: sel),
+              child: TextField(
+                controller: _noteSearchController,
+                focusNode: _noteSearchFocus,
+                style: Theme.of(context).textTheme.bodyMedium,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: '搜索本篇笔记',
+                  border: InputBorder.none,
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(radiusMd),
+                    borderSide: BorderSide(color: ink, width: 1.5),
+                  ),
+                ),
+                onChanged: (value) {
+                  setState(() => _noteQuery = value);
+                  _matchIndex = 0;
+                  _anchorMatch = null;
+                  _scheduleFirstMatch();
+                },
               ),
-              onChanged: (value) {
-                setState(() => _noteQuery = value);
-                _matchIndex = 0;
-                _anchorMatch = null;
-                _scheduleFirstMatch();
-              },
             ),
           ),
           Semantics(
