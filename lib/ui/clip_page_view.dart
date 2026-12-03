@@ -168,46 +168,49 @@ class _ClipPageEmbedState extends State<ClipPageEmbed> {
     } else {
       child = WebViewWidget(controller: _controller!);
     }
-    return Container(
-      height: height,
-      margin: const EdgeInsets.symmetric(vertical: spaceSm),
-      decoration: BoxDecoration(
-        border: Border.all(color: t.hairline),
-        borderRadius: BorderRadius.circular(spaceSm),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          SizedBox(
-            height: 36,
-            child: Row(
-              children: [
-                const SizedBox(width: spaceSm),
-                Expanded(
-                  child: Text(
-                    widget.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: t.inkMuted, fontSize: 13),
-                  ),
-                ),
-                if (widget.onOpenExternal != null)
-                  SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: IconButton(
-                      padding: EdgeInsets.zero,
-                      iconSize: 16,
-                      icon: const Icon(Icons.open_in_new),
-                      onPressed: () => widget.onOpenExternal!(widget.id),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: noteTextColumnWidth),
+      child: Container(
+        height: height,
+        margin: const EdgeInsets.symmetric(vertical: spaceSm),
+        decoration: BoxDecoration(
+          border: Border.all(color: t.hairline),
+          borderRadius: BorderRadius.circular(spaceSm),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            SizedBox(
+              height: 36,
+              child: Row(
+                children: [
+                  const SizedBox(width: spaceSm),
+                  Expanded(
+                    child: Text(
+                      widget.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: t.inkMuted, fontSize: 13),
                     ),
                   ),
-                const SizedBox(width: spaceSm - 4),
-              ],
+                  if (widget.onOpenExternal != null)
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        iconSize: 16,
+                        icon: const Icon(Icons.open_in_new),
+                        onPressed: () => widget.onOpenExternal!(widget.id),
+                      ),
+                    ),
+                  const SizedBox(width: spaceSm - 4),
+                ],
+              ),
             ),
-          ),
-          Expanded(child: child),
-        ],
+            Expanded(child: child),
+          ],
+        ),
       ),
     );
   }

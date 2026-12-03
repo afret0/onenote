@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/attachment_store.dart';
+import 'package:onenote/ui/asset_resize.dart';
 import 'package:onenote/ui/clip_page_view.dart';
 import 'package:onenote/ui/theme.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -136,5 +137,76 @@ void main() {
       await callback(NavigationRequest(url: 'about:blank', isMainFrame: true)),
       NavigationDecision.prevent,
     );
+  });
+
+  testWidgets('未记录剪藏默认文本列宽, 左缘外拖可加宽', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    WebViewPlatform.instance = _FakeWebViewPlatform();
+    late Directory root;
+    late AttachmentStore store;
+    late String id;
+    await tester.runAsync(() async {
+      root = Directory.systemTemp.createTempSync('clip_resize_test');
+      store = AttachmentStore.forTest(root);
+      id = await store.save(
+        Uint8List.fromList(utf8.encode('<html><body>clip</body></html>')),
+        'page.html',
+      );
+    });
+    addTearDown(() => root.deleteSync(recursive: true));
+
+    final widths = <String, double>{};
+    final embed = ClipPageEmbed(store: store, id: id, name: 'page.html');
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 1000,
+            height: 700,
+            child: Center(
+              child: ResizableAssetBox(
+                assetId: id,
+                onResize: (w) => widths[id] = w,
+                builder: (context, width) => width == null
+                    ? embed
+                    : SizedBox(width: width, child: embed),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    final handles = find.descendant(
+      of: find.byType(ResizableAssetBox),
+      matching: find.byType(MouseRegion),
+    );
+    expect(handles, findsNWidgets(2));
+    expect(
+      tester.getSize(find.byType(ClipPageEmbed)).width,
+      noteTextColumnWidth,
+    );
+
+    final gesture =
+        await tester.startGesture(tester.getCenter(handles.last));
+    await gesture.moveBy(const Offset(-20, 0));
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await gesture.moveBy(const Offset(-20, 0));
+      await tester.pump();
+    }
+    expect(
+      tester.getSize(find.byType(ClipPageEmbed)).width,
+      noteTextColumnWidth + 100,
+    );
+    await gesture.up();
+    await tester.pump();
+    expect(widths[id], noteTextColumnWidth + 100);
+    debugDefaultTargetPlatformOverride = null;
   });
 }

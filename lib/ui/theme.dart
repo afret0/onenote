@@ -221,6 +221,7 @@ const motionBase = Duration(milliseconds: 220);
 const motionCurve = Curves.easeOutCubic;
 
 const spaceXs = 4.0;
+const noteTextColumnWidth = 684.0;
 const spaceSm = 8.0;
 const spaceMd = 16.0;
 const spaceLg = 24.0;

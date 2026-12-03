@@ -35,7 +35,7 @@ import 'richtext_note_view.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const _noteColumnWidth = 684.0;
+const _noteColumnWidth = noteTextColumnWidth;
 const _tocColumnMinWidth = 600.0;
 const _noteHeaderActionHeight = 40.0;
 const _navPosSettingKey = 'searchNavPos';
