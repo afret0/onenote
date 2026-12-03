@@ -30,6 +30,26 @@ void main() {
     expect(ContentCipher.scopeOf(plain), isNull);
   });
 
+  test('空正文信封可往返解密(空笔记上锁后仍能解锁)', () {
+    const scope = 'notebook:nb-empty';
+    final sealed = ContentCipher.encrypt('', scope, key);
+    expect(ContentCipher.isEncrypted(sealed), isTrue);
+    expect(ContentCipher.scopeOf(sealed), scope);
+    expect(ContentCipher.decrypt(sealed, key), '');
+    final wrong = ContentCipher.deriveKey('wrong', saltB64);
+    expect(() => ContentCipher.decrypt(sealed, wrong),
+        throwsA(isA<ContentCipherException>()));
+  });
+
+  test('空字节载荷可往返解密且错误密钥拒绝', () {
+    final sealed = ContentCipher.encryptBytes(Uint8List(0), key);
+    expect(sealed.length, 28);
+    expect(ContentCipher.decryptBytes(sealed, key), isEmpty);
+    final wrong = ContentCipher.deriveKey('wrong', saltB64);
+    expect(() => ContentCipher.decryptBytes(sealed, wrong),
+        throwsA(isA<ContentCipherException>()));
+  });
+
   test('同一明文两次加密信封不同(随机 nonce)', () {
     final a = ContentCipher.encrypt('same', 'note:n1', key);
     final b = ContentCipher.encrypt('same', 'note:n1', key);

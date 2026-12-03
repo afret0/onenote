@@ -37,6 +37,7 @@ import 'widgets.dart';
 
 const _noteColumnWidth = 684.0;
 const _tocColumnMinWidth = 600.0;
+const _noteHeaderActionHeight = 40.0;
 const _navPosSettingKey = 'searchNavPos';
 const _tocVisibleSettingKey = 'tocVisible';
 
@@ -1663,7 +1664,10 @@ class NoteViewState extends State<NoteView> {
                                   Padding(
                                     padding: const EdgeInsets.fromLTRB(
                                         spaceLg, 0, spaceLg, spaceLg),
-                                    child: _metaRow(note),
+                                    child: SizedBox(
+                                      height: _noteHeaderActionHeight,
+                                      child: _metaRow(note),
+                                    ),
                                   ),
                                   if (_contentNoKey)
                                     _lockedContentCard(t)

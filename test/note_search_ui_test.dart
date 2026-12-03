@@ -205,6 +205,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('正文已加密，本次运行尚未输入密码'), findsOneWidget);
     expect(find.textContaining('secret'), findsNothing);
+    final buttonBottom = tester
+        .getRect(find.ancestor(
+            of: find.byIcon(Icons.edit_outlined),
+            matching: find.byType(OutlinedButton)).first)
+        .bottom;
+    final cardTop = tester
+        .getTopLeft(find.ancestor(
+            of: find.text('正文已加密，本次运行尚未输入密码'),
+            matching: find.byType(Container)).first)
+        .dy;
+    expect(cardTop - buttonBottom, greaterThanOrEqualTo(16));
 
     await tester.tap(find.text('输入密码解锁'));
     await tester.pumpAndSettle();
@@ -213,6 +224,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('解锁正文'), findsNothing);
     expect(find.textContaining('secret'), findsOneWidget);
+    expect(find.text('正文已加密，本次运行尚未输入密码'), findsNothing);
+
+    await state.lockApp();
+    await cold.lockApp();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('空正文加密笔记输对密码后解锁卡片消失', (tester) async {
+    wide(tester);
+    final (state, db, note) = await seed(tester, content: '');
+    late AppState cold;
+    await tester.runAsync(() async {
+      await state.setNotebookPassword(note.notebookId, 'nb-pass');
+      cold = AppState(db);
+      addTearDown(cold.dispose);
+      await cold.init();
+    });
+    await tester.pumpWidget(noteApp(cold, note));
+    await tester.pumpAndSettle();
+    expect(find.text('正文已加密，本次运行尚未输入密码'), findsOneWidget);
+
+    await tester.tap(find.text('输入密码解锁'));
+    await tester.pumpAndSettle();
+    expect(find.text('解锁正文'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'nb-pass');
+    await tester.pumpAndSettle();
+    expect(find.text('解锁正文'), findsNothing);
     expect(find.text('正文已加密，本次运行尚未输入密码'), findsNothing);
 
     await state.lockApp();

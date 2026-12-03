@@ -79,7 +79,7 @@
 ## 目录与关键文件
 
 - `lib/data/app_db.dart`：drift 表（Notebooks/Notes/NoteVersions/Settings + v5 的 SyncState/SyncConflicts/Tombstones + v6 的 notebooks.lock/notes.lock 列 + v7 的 notes.format 列 + v8 的 notes/versions.assetRefs 列）与全部业务语义；时间戳一律毫秒 int，可注入 clock 便于测试；`allAttachmentRefs` 扫笔记 + 全部版本供附件 GC；`openExecutor({name})`/`spaceDbName(id)` 开隐私子库，`wipeSpaceData()` 清子库 7 表。
-- `lib/data/content_cipher.dart`：内容信封加解密纯逻辑（deriveKey/seal/open/bytes、scopeDir），可普通 `test()` 直测。
+- `lib/data/content_cipher.dart`：内容信封加解密纯逻辑（deriveKey/seal/open/bytes、scopeDir），可普通 `test()` 直测。**空正文信封 = 28 字节（12 nonce+16 GCM tag，无密文体）**：decrypt/decryptBytes 的截断卫兵必须 `raw.length < 28`（不是 `<=`），否则空笔记加密后永远解不开、解锁卡片常驻（2026-12-03 修复，回归 content_cipher_test 空文本/空字节往返+错钥拒绝）。note_view 阅读态 meta 行包 `SizedBox(height: _noteHeaderActionHeight=40)` 与右上搜索/编辑按钮同高居中，卡片/正文落在按钮带下方 24px（否则 ~18px meta 行比 40px 按钮矮、卡片贴按钮；回归 note_search_ui_test 几何断言卡片顶−编辑钮底 ≥16）。
 - `lib/state/content_vault.dart`：密钥运行期缓存 + seal/reseal/unseal + 加密附件命名空间（ScopedAttachments 供 note_view/richtext 读附件）。
 - `lib/data/password_lock.dart`：PasswordLock（Argon2id OWASP 参数 19456KiB/t=2/p=1/32B，create/verify/active/clearedAt/parse/encode）+ PrivacySpaceRef（扁平 json 合并 lock 字段，clearedAt 即 id:''）。
 - `lib/state/lock_attempts.dart`：LockAttempts(db) 连错计数/冷却（verify→LockVerifyResult{ok,cooldownMs}、succeed/fail/cooldownRemainingMs）。

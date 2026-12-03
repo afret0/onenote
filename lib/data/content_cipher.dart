@@ -79,7 +79,7 @@ class ContentCipher {
       throw ContentCipherException('malformed envelope');
     }
     final raw = base64Decode(m.group(3)!);
-    if (raw.length <= _nonceBytes + _tagBits ~/ 8) {
+    if (raw.length < _nonceBytes + _tagBits ~/ 8) {
       throw ContentCipherException('truncated payload');
     }
     final nonce = Uint8List.sublistView(raw, 0, _nonceBytes);
@@ -102,7 +102,7 @@ class ContentCipher {
   }
 
   static Uint8List decryptBytes(Uint8List sealed, Uint8List key) {
-    if (sealed.length <= _nonceBytes + _tagBits ~/ 8) {
+    if (sealed.length < _nonceBytes + _tagBits ~/ 8) {
       throw ContentCipherException('truncated payload');
     }
     final nonce = Uint8List.sublistView(sealed, 0, _nonceBytes);
