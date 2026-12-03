@@ -80,6 +80,8 @@ class _MarkdownViewState extends State<MarkdownView> {
   Map<String, int> _refTotals = const {};
   final GlobalKey _bodyKey = GlobalKey();
   int _pointerButtons = 0;
+  Offset? _pointerDownPos;
+  int _pointerDownMs = 0;
   bool _suppressContextMenu = false;
   final MarkdownLinkCursor _linkCursor = MarkdownLinkCursor();
 
@@ -267,7 +269,11 @@ class _MarkdownViewState extends State<MarkdownView> {
         child: PdfCollapseScope(
           collapsed: widget.pdfCollapsed ?? const {},
           child: Listener(
-      onPointerDown: (e) => _pointerButtons = e.buttons,
+      onPointerDown: (e) {
+        _pointerButtons = e.buttons;
+        _pointerDownPos = e.position;
+        _pointerDownMs = DateTime.now().millisecondsSinceEpoch;
+      },
       onPointerUp: _onPointerUp,
       child: KeyedSubtree(
         key: _bodyKey,
@@ -353,7 +359,10 @@ class _MarkdownViewState extends State<MarkdownView> {
 
   void _onPointerUp(PointerUpEvent e) {
     final buttons = _pointerButtons;
+    final downPos = _pointerDownPos;
+    final downMs = _pointerDownMs;
     _pointerButtons = 0;
+    _pointerDownPos = null;
     final link = _linkAt(e.position);
     if (buttons == kSecondaryButton) {
       final href = link?.href;
@@ -376,6 +385,23 @@ class _MarkdownViewState extends State<MarkdownView> {
           ? HardwareKeyboard.instance.isMetaPressed
           : HardwareKeyboard.instance.isControlPressed;
       final href = link?.href;
+      if (!pressed &&
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS) &&
+          link != null &&
+          href != null &&
+          downPos != null &&
+          (e.position - downPos).distance <= kTouchSlop &&
+          DateTime.now().millisecondsSinceEpoch - downMs < 500) {
+        final match = AttachmentStore.refPattern.firstMatch(href);
+        if (match != null &&
+            isPdfLinkText(
+                link.toPlainText().replaceAll(RegExp(r'[\uFFFC]'), ''))) {
+          widget.onAttachmentPdfTap?.call(match.group(1)!, link.refOrdinal);
+          return;
+        }
+      }
       if (!pressed || link == null || href == null) {
         return;
       }

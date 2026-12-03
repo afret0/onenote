@@ -33,6 +33,8 @@ Future<void> showPdfViewer(
   required String name,
   required AttachmentViewerAction onAction,
   required VoidCallback onOpenExternal,
+  bool collapsed = true,
+  Future<void> Function(bool next)? onCollapse,
 }) {
   return showDialog<void>(
     context: context,
@@ -40,6 +42,8 @@ Future<void> showPdfViewer(
     builder: (_) => _ViewerShell(
       name: name,
       onAction: onAction,
+      collapsed: collapsed,
+      onCollapse: onCollapse,
       child: _PdfPages(bytes: bytes, onOpenExternal: onOpenExternal),
     ),
   );
@@ -50,11 +54,15 @@ class _ViewerShell extends StatefulWidget {
     required this.name,
     required this.onAction,
     required this.child,
+    this.collapsed = true,
+    this.onCollapse,
   });
 
   final String name;
   final AttachmentViewerAction onAction;
   final Widget child;
+  final bool collapsed;
+  final Future<void> Function(bool next)? onCollapse;
 
   @override
   State<_ViewerShell> createState() => _ViewerShellState();
@@ -64,6 +72,7 @@ class _ViewerShellState extends State<_ViewerShell> {
   String? _toast;
   Timer? _toastTimer;
   bool _busy = false;
+  late bool _collapsed = widget.collapsed;
 
   @override
   void dispose() {
@@ -178,6 +187,20 @@ class _ViewerShellState extends State<_ViewerShell> {
                             color: Colors.white, fontSize: 14),
                       ),
                     ),
+                    if (widget.onCollapse != null) ...[
+                      _button(
+                          _collapsed
+                              ? Icons.unfold_more
+                              : Icons.unfold_less,
+                          _collapsed ? '展开' : '收起', () async {
+                        final next = !_collapsed;
+                        await widget.onCollapse!(next);
+                        if (mounted) {
+                          setState(() => _collapsed = next);
+                        }
+                      }),
+                      const SizedBox(width: 8),
+                    ],
                     _button(Icons.download_outlined, '另存为',
                         () => _run('save')),
                     const SizedBox(width: 8),

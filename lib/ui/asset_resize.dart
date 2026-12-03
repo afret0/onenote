@@ -94,7 +94,8 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
       final collapsed = widget.hideHandleWhenCollapsed &&
           pdfCollapsedOf(context, widget.assetId);
       final content = widget.builder(context, collapsed ? null : width);
-      if (onResize == null || collapsed) {
+      final narrow = MediaQuery.sizeOf(context).width < 900;
+      if (onResize == null || collapsed || narrow) {
         return content;
       }
       final active = _dragging || _hoverHandle;

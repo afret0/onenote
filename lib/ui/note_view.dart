@@ -1530,6 +1530,8 @@ class NoteViewState extends State<NoteView> {
       name: name,
       onAction: (action) => _attachmentAction(action, id, ordinal),
       onOpenExternal: () => _openExternally(bytes, name),
+      collapsed: state.pdfCollapsed[id] ?? true,
+      onCollapse: (next) => state.setPdfCollapsed(id, next),
     );
   }
 
