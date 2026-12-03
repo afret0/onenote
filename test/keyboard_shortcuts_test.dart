@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/state/app_state.dart';
 import 'package:onenote/ui/home_page.dart';
+import 'package:onenote/ui/markdown_view.dart';
 import 'package:onenote/ui/note_view.dart';
 import 'package:onenote/ui/settings_page.dart';
 import 'package:onenote/ui/theme.dart';
@@ -534,7 +535,7 @@ void main() {
     expect(state.openNoteId, note.id);
 
     final paragraph = find.descendant(
-        of: find.byType(NoteView),
+        of: find.byType(MarkdownView),
         matching:
             find.byWidgetPredicate((w) => w is Text && w.textSpan != null));
     await tester.tap(paragraph.first, warnIfMissed: false);

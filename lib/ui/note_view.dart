@@ -66,6 +66,8 @@ class NoteView extends StatefulWidget {
 class NoteViewState extends State<NoteView> {
   Note? _note;
   bool _editing = false;
+  bool _titleEditing = false;
+  String _titleOriginal = '';
   bool _dirty = false;
   String _saveStatus = '';
   late final NoteAutosave _autosave =
@@ -105,6 +107,7 @@ class NoteViewState extends State<NoteView> {
   final TextEditingController _replaceController = TextEditingController();
   final FocusNode _findFocus = FocusNode();
   final FocusNode _contentFocus = FocusNode();
+  final FocusNode _titleFocus = FocusNode();
   final GlobalKey _editorFieldKey = GlobalKey();
   final GlobalKey<RichTextNoteViewState> _richtextKey = GlobalKey();
   List<int> _findMatches = [];
@@ -139,6 +142,7 @@ class NoteViewState extends State<NoteView> {
     super.initState();
     _titleController = TextEditingController();
     _contentController = _FindHighlightController();
+    _titleFocus.addListener(_onTitleFocusChanged);
     _renderScroll.addListener(_onRenderScroll);
     _highlight.addListener(_onHighlightChanged);
     _toc.addListener(_onTocChanged);
@@ -393,6 +397,8 @@ class NoteViewState extends State<NoteView> {
     _noteSearchFocus.dispose();
     _findFocus.dispose();
     _contentFocus.dispose();
+    _titleFocus.removeListener(_onTitleFocusChanged);
+    _titleFocus.dispose();
     _renderScroll.dispose();
     _editScroll.dispose();
     _highlight.removeListener(_onHighlightChanged);
@@ -402,7 +408,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   void _reloadIfIdle() {
-    if (_editing || _dirty || _note == null) {
+    if (_editing || _titleEditing || _dirty || _note == null) {
       return;
     }
     _reloadNote();
@@ -433,6 +439,12 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _enterEdit() async {
+    if (_titleEditing) {
+      await _commitTitleEdit();
+      if (!mounted) {
+        return;
+      }
+    }
     if (_contentNoKey) {
       await _unlockContent();
       if (!mounted || _contentNoKey) {
@@ -490,6 +502,88 @@ class NoteViewState extends State<NoteView> {
         return;
       }
       _editScroll.jumpTo(_editOffsetForAnchor(anchor));
+    });
+  }
+
+  Future<void> _beginTitleEdit() async {
+    if (_editing || _titleEditing || _note == null) {
+      return;
+    }
+    final outcome = await state.syncNow('edit');
+    if (outcome.error != null) {
+      developer.log(
+          'skip, 标题编辑前同步失败放行离线编辑, noteId: ${widget.noteId}, err: ${outcome.error}');
+    }
+    if (!mounted) {
+      return;
+    }
+    if (state.sync.conflictIds.contains(widget.noteId)) {
+      developer.log(
+          'hit, 笔记存在未裁决冲突先打开裁决面板, noteId: ${widget.noteId}');
+      await showConflictPanel(context, state: state, noteId: widget.noteId);
+      if (!mounted) {
+        return;
+      }
+    }
+    await _load(jumpToFirstMatch: false);
+    if (!mounted || _editing || _titleEditing || _note == null) {
+      return;
+    }
+    _titleOriginal = _note!.title;
+    _titleController.text = _titleOriginal;
+    _titleController.selection =
+        TextSelection(baseOffset: 0, extentOffset: _titleOriginal.length);
+    setState(() => _titleEditing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _titleEditing) {
+        _titleFocus.requestFocus();
+      }
+    });
+  }
+
+  void _onTitleFocusChanged() {
+    if (_titleEditing && !_titleFocus.hasFocus) {
+      _commitTitleEdit();
+    }
+  }
+
+  Future<void> _commitTitleEdit() async {
+    if (!_titleEditing) {
+      return;
+    }
+    setState(() => _titleEditing = false);
+    await _save(silent: true);
+    if (!mounted) {
+      return;
+    }
+    _restoreTitleEditFocus();
+  }
+
+  void _revertTitleEdit() {
+    if (!_titleEditing) {
+      return;
+    }
+    _autosave.cancel();
+    _titleController.text = _titleOriginal;
+    _dirty = false;
+    setState(() {
+      _titleEditing = false;
+      _saveStatus = '';
+    });
+    _restoreTitleEditFocus();
+  }
+
+  void _restoreTitleEditFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null ||
+          primary is FocusScopeNode ||
+          primary == _titleFocus) {
+        widget.onHomeFocus?.call();
+      }
     });
   }
 
@@ -1595,7 +1689,7 @@ class NoteViewState extends State<NoteView> {
                   icon: const Icon(Icons.arrow_back),
                 ),
               Expanded(
-                child: _editing
+                child: _editing || _titleEditing
                     ? TextSelectionTheme(
                         data: TextSelectionThemeData(
                           cursorColor: readableOn(tocTint, t.paper),
@@ -1605,7 +1699,9 @@ class NoteViewState extends State<NoteView> {
                         ),
                         child: TextField(
                         controller: _titleController,
+                        focusNode: _titleFocus,
                         onChanged: (_) => _changed(),
+                        onSubmitted: (_) => _commitTitleEdit(),
                         style: _titleStyle(context),
                         decoration: const InputDecoration(
                           hintText: '标题',
@@ -1618,25 +1714,28 @@ class NoteViewState extends State<NoteView> {
                         ),
                         ),
                       )
-                    : GestureDetector(
-                        onSecondaryTapUp: (d) =>
-                            _showNoteMenu(d.globalPosition),
-                        onLongPressStart: (d) =>
-                            _showNoteMenu(d.globalPosition),
-                        child: Padding(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: spaceSm),
-                          child: HighlightText(
-                            text: noteDisplayTitle(note),
-                            needle:
-                                _editing ? null : _effectiveHighlightQuery,
-                            maxLines: 1,
-                            style: _titleStyle(context),
+                    : MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: _beginTitleEdit,
+                          onSecondaryTapUp: (d) =>
+                              _showNoteMenu(d.globalPosition),
+                          onLongPressStart: (d) =>
+                              _showNoteMenu(d.globalPosition),
+                          child: Padding(
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: spaceSm),
+                            child: HighlightText(
+                              text: noteDisplayTitle(note),
+                              needle: _effectiveHighlightQuery,
+                              maxLines: 1,
+                              style: _titleStyle(context),
+                            ),
                           ),
                         ),
                       ),
               ),
-              if (_editing && _saveStatus.isNotEmpty)
+              if ((_editing || _titleEditing) && _saveStatus.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(right: spaceSm),
                   child: Text(_saveStatus,
@@ -1879,6 +1978,8 @@ class NoteViewState extends State<NoteView> {
           const SingleActivator(LogicalKeyboardKey.escape): _closeReplace,
         if (_noteSearchOpen && !_editing)
           const SingleActivator(LogicalKeyboardKey.escape): _closeNoteSearch,
+        if (_titleEditing)
+          const SingleActivator(LogicalKeyboardKey.escape): _revertTitleEdit,
       },
       child: listened,
     );
