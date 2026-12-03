@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:pdfx/pdfx.dart';
 
 import '../data/attachment_store.dart';
+import 'pdf_collapse.dart';
 import 'theme.dart';
 
 class PdfInline extends StatefulWidget {
@@ -91,6 +92,9 @@ class _PdfInlineState extends State<PdfInline> {
 
   @override
   Widget build(BuildContext context) {
+    if (pdfCollapsedOf(context, widget.id)) {
+      return const SizedBox.shrink();
+    }
     final t = inkOf(context);
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth;

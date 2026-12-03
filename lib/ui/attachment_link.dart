@@ -66,6 +66,7 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
     return ResizableAssetBox(
       assetId: id,
       onResize: (w) => onResize!(id, w),
+      hideHandleWhenCollapsed: true,
       builder: (context, width) =>
           width == null ? span : SizedBox(width: width, child: span),
     );

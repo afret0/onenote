@@ -96,6 +96,30 @@ String? removeAttachmentRefAt(String content, String id, int ordinal) {
   return null;
 }
 
+String? attachmentRefLabelAt(String content, String id, int ordinal) {
+  final total = renderedAttachmentRefCount(content, id);
+  if (ordinal < 0 || ordinal >= total) {
+    return null;
+  }
+  final labelPattern =
+      RegExp('\\[([^\\]]*)\\]\\(${AttachmentStore.scheme}://$id\\)');
+  var rendered = 0;
+  for (final match in _assetRefSource.allMatches(content)) {
+    if (match.group(1) != id) {
+      continue;
+    }
+    final without = content.replaceRange(match.start, match.end, '');
+    if (renderedAttachmentRefCount(without, id) != total - 1) {
+      continue;
+    }
+    if (rendered == ordinal) {
+      return labelPattern.firstMatch(match.group(0)!)?.group(1);
+    }
+    rendered++;
+  }
+  return null;
+}
+
 class AttachmentRefCounter {
   AttachmentRefCounter(this.totals);
 

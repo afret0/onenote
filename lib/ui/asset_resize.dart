@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'pdf_collapse.dart';
 import 'theme.dart';
 
 const assetResizeMinWidth = 320.0;
@@ -30,11 +31,13 @@ class ResizableAssetBox extends StatefulWidget {
     required this.assetId,
     required this.builder,
     this.onResize,
+    this.hideHandleWhenCollapsed = false,
   });
 
   final String assetId;
   final ResizableAssetBuilder builder;
   final void Function(double width)? onResize;
+  final bool hideHandleWhenCollapsed;
 
   @override
   State<ResizableAssetBox> createState() => _ResizableAssetBoxState();
@@ -88,8 +91,10 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
       final fixed = _dragWidth ?? stored;
       final lo = avail < assetResizeMinWidth ? avail : assetResizeMinWidth;
       final width = fixed?.clamp(lo, avail);
-      final content = widget.builder(context, width);
-      if (onResize == null) {
+      final collapsed = widget.hideHandleWhenCollapsed &&
+          pdfCollapsedOf(context, widget.assetId);
+      final content = widget.builder(context, collapsed ? null : width);
+      if (onResize == null || collapsed) {
         return content;
       }
       final active = _dragging || _hoverHandle;

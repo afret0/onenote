@@ -15,6 +15,7 @@ import 'asset_resize.dart';
 import 'attachment_image.dart';
 import 'attachment_link.dart';
 import 'clip_page_view.dart';
+import 'pdf_collapse.dart';
 import 'theme.dart';
 
 class MarkdownView extends StatefulWidget {
@@ -37,6 +38,7 @@ class MarkdownView extends StatefulWidget {
     this.columnWidth,
     this.assetWidths,
     this.onAssetResize,
+    this.pdfCollapsed,
   });
 
   final String content;
@@ -58,6 +60,7 @@ class MarkdownView extends StatefulWidget {
   final double? columnWidth;
   final Map<String, double>? assetWidths;
   final void Function(String id, double width)? onAssetResize;
+  final Map<String, bool>? pdfCollapsed;
 
   @override
   State<MarkdownView> createState() => _MarkdownViewState();
@@ -258,7 +261,9 @@ class _MarkdownViewState extends State<MarkdownView> {
       data: TextSelectionThemeData(selectionColor: selectionColor),
       child: AssetWidthScope(
         widths: widget.assetWidths ?? const {},
-        child: Listener(
+        child: PdfCollapseScope(
+          collapsed: widget.pdfCollapsed ?? const {},
+          child: Listener(
       onPointerDown: (e) => _pointerButtons = e.buttons,
       onPointerUp: _onPointerUp,
       child: KeyedSubtree(
@@ -316,6 +321,7 @@ class _MarkdownViewState extends State<MarkdownView> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(href)));
       },
         ),
+      ),
       ),
       ),
       ),

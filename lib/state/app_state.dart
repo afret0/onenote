@@ -128,6 +128,7 @@ class AppState extends ChangeNotifier {
   double sidebarWidth = sidebarDefaultWidth;
   double listWidth = listDefaultWidth;
   Map<String, double> assetWidths = {};
+  Map<String, bool> pdfCollapsed = {};
   String uiFont = uiFontMiSans;
   double fontScale = fontScaleDefault;
   double noteFontSize = noteFontSizeDefault;
@@ -199,6 +200,12 @@ class AppState extends ChangeNotifier {
           in (await db.settingsWithPrefix(AppDb.assetWidthPrefix)).entries)
         if (double.tryParse(e.value) != null)
           e.key.substring(AppDb.assetWidthPrefix.length): double.parse(e.value)
+    };
+    pdfCollapsed = {
+      for (final e
+          in (await db.settingsWithPrefix(AppDb.pdfCollapsedPrefix)).entries)
+        if (e.value == '1' || e.value == '0')
+          e.key.substring(AppDb.pdfCollapsedPrefix.length): e.value == '1'
     };
     final savedFont = await db.getSetting(AppDb.uiFontKey);
     if (!kIsWeb) {
@@ -1851,6 +1858,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await db.setSetting(AppDb.assetWidthPrefix + id, w.toString());
     developer.log('done, 附件宽度已持久化, width: $w');
+  }
+
+  Future<void> setPdfCollapsed(String id, bool collapsed) async {
+    pdfCollapsed = {...pdfCollapsed, id: collapsed};
+    notifyListeners();
+    await db.setSetting(
+        AppDb.pdfCollapsedPrefix + id, collapsed ? '1' : '0');
+    developer.log('done, PDF 收起状态已持久化, collapsed: $collapsed');
   }
 
   double _loadedDouble(String? raw, double fallback, double min, double max) {

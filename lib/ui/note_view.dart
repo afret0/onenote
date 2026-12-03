@@ -1565,10 +1565,17 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _attachmentContext(String id, int ordinal, Offset pos) async {
+    final label =
+        attachmentRefLabelAt(_note?.content ?? '', id, ordinal);
+    final isPdf = label != null && isPdfLinkText(label);
+    final collapsed = state.pdfCollapsed[id] ?? true;
     final value = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
       items: [
+        if (isPdf)
+          PopupMenuItem(
+              value: 'collapse', child: Text(collapsed ? '展开' : '收起')),
         const PopupMenuItem(value: 'save', child: Text('另存为')),
         const PopupMenuItem(value: 'copy', child: Text('复制')),
         PopupMenuItem(
@@ -1578,6 +1585,10 @@ class NoteViewState extends State<NoteView> {
       ],
     );
     if (value == null || !mounted) {
+      return;
+    }
+    if (value == 'collapse') {
+      await state.setPdfCollapsed(id, !collapsed);
       return;
     }
     final message = await _attachmentAction(value, id, ordinal);
@@ -1980,6 +1991,7 @@ class NoteViewState extends State<NoteView> {
                                   columnWidth: _noteColumnWidth,
                                   assetWidths: state.assetWidths,
                                   onAssetResize: state.setAssetWidth,
+                                  pdfCollapsed: state.pdfCollapsed,
                                   attachments:
                                       state.attachmentsFor(widget.noteId),
                                   onAttachmentLink: _openAttachment,

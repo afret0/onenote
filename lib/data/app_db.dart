@@ -172,6 +172,7 @@ class AppDb extends _$AppDb {
   static const paneWidthSidebarKey = 'paneWidth:sidebar';
   static const paneWidthListKey = 'paneWidth:list';
   static const assetWidthPrefix = 'assetWidth:';
+  static const pdfCollapsedPrefix = 'pdfCollapsed:';
   static const uiFontKey = 'uiFont';
   static const localFontsKey = 'localFonts';
   static const uiFontScaleKey = 'uiFontScale';
