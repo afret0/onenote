@@ -127,6 +127,7 @@ class AppState extends ChangeNotifier {
   bool _startupRestorePending = true;
   double sidebarWidth = sidebarDefaultWidth;
   double listWidth = listDefaultWidth;
+  Map<String, double> assetWidths = {};
   String uiFont = uiFontMiSans;
   double fontScale = fontScaleDefault;
   double noteFontSize = noteFontSizeDefault;
@@ -193,6 +194,12 @@ class AppState extends ChangeNotifier {
         sidebarDefaultWidth, sidebarMinWidth, sidebarMaxWidth);
     listWidth = _loadedDouble(await db.getSetting(AppDb.paneWidthListKey),
         listDefaultWidth, listMinWidth, listMaxWidth);
+    assetWidths = {
+      for (final e
+          in (await db.settingsWithPrefix(AppDb.assetWidthPrefix)).entries)
+        if (double.tryParse(e.value) != null)
+          e.key.substring(AppDb.assetWidthPrefix.length): double.parse(e.value)
+    };
     final savedFont = await db.getSetting(AppDb.uiFontKey);
     if (!kIsWeb) {
       fonts = fontStoreOverride ?? await LocalFontStore.open();
@@ -1835,6 +1842,14 @@ class AppState extends ChangeNotifier {
     await db.setSetting(AppDb.paneWidthListKey, listWidth.round().toString());
     developer.log(
         'done, 栏宽已持久化, sidebar: $sidebarWidth, list: $listWidth');
+  }
+
+  Future<void> setAssetWidth(String id, double width) async {
+    final w = width.round();
+    assetWidths = {...assetWidths, id: w.toDouble()};
+    notifyListeners();
+    await db.setSetting(AppDb.assetWidthPrefix + id, w.toString());
+    developer.log('done, 附件宽度已持久化, width: $w');
   }
 
   double _loadedDouble(String? raw, double fallback, double min, double max) {

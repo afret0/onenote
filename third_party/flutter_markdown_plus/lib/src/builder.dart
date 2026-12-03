@@ -239,6 +239,8 @@ class MarkdownBuilder implements md.NodeVisitor {
     this.linkMouseCursor,
     this.linkCursorRef,
     this.gutter = 0,
+    this.columnWidth,
+    this.wideBlockPredicate,
   });
 
   /// A delegate that controls how link and `pre` elements behave.
@@ -255,6 +257,10 @@ class MarkdownBuilder implements md.NodeVisitor {
   /// Horizontal inset moved from an ancestor padding into each root block so
   /// clicks in the margin still start text selection.
   final double gutter;
+
+  final double? columnWidth;
+
+  final bool Function(md.Element element)? wideBlockPredicate;
 
   final String? highlightQuery;
 
@@ -670,6 +676,18 @@ class MarkdownBuilder implements md.NodeVisitor {
           inset: gutter,
           clampHits: !_isListTag(tag) && tag != 'pre' && tag != 'table',
           child: child,
+        );
+      }
+
+      if (columnWidth != null &&
+          _blocks.length == 1 &&
+          !(tag == 'p' && (wideBlockPredicate?.call(element) ?? false))) {
+        child = Center(
+          child: ConstrainedBox(
+            constraints:
+                BoxConstraints(maxWidth: columnWidth! + gutter * 2),
+            child: child,
+          ),
         );
       }
 

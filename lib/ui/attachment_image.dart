@@ -6,15 +6,18 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../data/attachment_refs.dart';
 import '../data/attachment_store.dart';
+import 'asset_resize.dart';
 import 'theme.dart';
 
 class AttachmentImageBuilder extends MarkdownElementBuilder {
-  AttachmentImageBuilder(this.store, {this.refCounter, this.onTap, this.onContext});
+  AttachmentImageBuilder(this.store,
+      {this.refCounter, this.onTap, this.onContext, this.onResize});
 
   final AttachmentStore store;
   final AttachmentRefCounter? refCounter;
   final void Function(String id, int ordinal, Uint8List bytes)? onTap;
   final void Function(String id, int ordinal, Offset position)? onContext;
+  final void Function(String id, double width)? onResize;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -36,6 +39,7 @@ class AttachmentImageBuilder extends MarkdownElementBuilder {
       ordinal: refCounter?.next(id) ?? 0,
       onTap: onTap,
       onContext: onContext,
+      onResize: onResize,
     );
   }
 }
@@ -48,6 +52,7 @@ class _AttachmentImage extends StatefulWidget {
     required this.ordinal,
     this.onTap,
     this.onContext,
+    this.onResize,
   });
 
   final AttachmentStore store;
@@ -56,6 +61,7 @@ class _AttachmentImage extends StatefulWidget {
   final int ordinal;
   final void Function(String id, int ordinal, Uint8List bytes)? onTap;
   final void Function(String id, int ordinal, Offset position)? onContext;
+  final void Function(String id, double width)? onResize;
 
   @override
   State<_AttachmentImage> createState() => _AttachmentImageState();
@@ -86,6 +92,17 @@ class _AttachmentImageState extends State<_AttachmentImage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onResize == null) {
+      return _content(context, null);
+    }
+    return ResizableAssetBox(
+      assetId: widget.id,
+      onResize: (w) => widget.onResize!(widget.id, w),
+      builder: _content,
+    );
+  }
+
+  Widget _content(BuildContext context, double? width) {
     final t = inkOf(context);
     if (_missing) {
       return Container(
@@ -123,10 +140,17 @@ class _AttachmentImageState extends State<_AttachmentImage> {
       padding: const EdgeInsets.symmetric(vertical: spaceSm),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radiusMd),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 480),
-          child: Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true),
-        ),
+        child: width == null
+            ? ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 480),
+                child:
+                    Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true),
+              )
+            : SizedBox(
+                width: width,
+                child: Image.memory(bytes,
+                    fit: BoxFit.fitWidth, gaplessPlayback: true),
+              ),
       ),
     );
     if (!interactive) {

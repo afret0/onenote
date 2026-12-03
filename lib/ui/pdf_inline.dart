@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfx/pdfx.dart';
@@ -26,10 +28,12 @@ class _PdfInlineState extends State<PdfInline> {
   bool _failed = false;
   double _renderedWidth = 0;
   int _loadSeq = 0;
+  Timer? _reloadTimer;
 
   @override
   void dispose() {
     _loadSeq++;
+    _reloadTimer?.cancel();
     super.dispose();
   }
 
@@ -93,7 +97,12 @@ class _PdfInlineState extends State<PdfInline> {
       if (!_failed && _pages.isEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _load(width));
       } else if (!_failed && _renderedWidth != width) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _load(width));
+        _reloadTimer?.cancel();
+        _reloadTimer = Timer(const Duration(milliseconds: 250), () {
+          if (mounted) {
+            _load(width);
+          }
+        });
       }
       if (_failed) {
         return const SizedBox.shrink();

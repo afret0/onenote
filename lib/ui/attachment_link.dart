@@ -4,6 +4,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../data/attachment_refs.dart';
 import '../data/attachment_store.dart';
+import 'asset_resize.dart';
 import 'pdf_inline.dart';
 
 class AttachmentLinkBuilder extends MarkdownElementBuilder {
@@ -12,12 +13,14 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
     this.refCounter,
     this.mouseCursor,
     this.mouseCursorRef,
+    this.onResize,
   });
 
   final AttachmentStore store;
   final AttachmentRefCounter? refCounter;
   final MouseCursor? mouseCursor;
   final MarkdownLinkCursor? mouseCursorRef;
+  final void Function(String id, double width)? onResize;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -38,7 +41,7 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
     final id = match.group(1)!;
     final ordinal = refCounter?.next(id) ?? 0;
     final style = parentStyle?.merge(preferredStyle) ?? preferredStyle;
-    return Text.rich(
+    final span = Text.rich(
       MarkdownLinkSpan(
         href: href,
         refOrdinal: ordinal,
@@ -56,6 +59,15 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
           ),
         ],
       ),
+    );
+    if (onResize == null) {
+      return span;
+    }
+    return ResizableAssetBox(
+      assetId: id,
+      onResize: (w) => onResize!(id, w),
+      builder: (context, width) =>
+          width == null ? span : SizedBox(width: width, child: span),
     );
   }
 }

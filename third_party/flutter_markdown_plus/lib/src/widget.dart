@@ -236,6 +236,8 @@ abstract class MarkdownWidget extends StatefulWidget {
     this.linkMouseCursor,
     this.linkMouseCursorRef,
     this.gutter = 0,
+    this.columnWidth,
+    this.wideBlockPredicate,
   });
 
   /// The Markdown to display.
@@ -374,6 +376,10 @@ abstract class MarkdownWidget extends StatefulWidget {
   /// clicks in the margin still start text selection.
   final double gutter;
 
+  final double? columnWidth;
+
+  final bool Function(md.Element element)? wideBlockPredicate;
+
   /// Subclasses should override this function to display the given children,
   /// which are the parsed representation of [data].
   @protected
@@ -454,7 +460,9 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
         widget.linkMouseCursorRef != oldWidget.linkMouseCursorRef ||
         (widget.linkMouseCursorRef == null &&
             widget.linkMouseCursor != oldWidget.linkMouseCursor) ||
-        widget.gutter != oldWidget.gutter) {
+        widget.gutter != oldWidget.gutter ||
+        widget.columnWidth != oldWidget.columnWidth ||
+        widget.wideBlockPredicate != oldWidget.wideBlockPredicate) {
       _parseMarkdown();
     }
   }
@@ -521,6 +529,8 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
       linkMouseCursor: widget.linkMouseCursor,
       linkCursorRef: widget.linkMouseCursorRef,
       gutter: widget.gutter,
+      columnWidth: widget.columnWidth,
+      wideBlockPredicate: widget.wideBlockPredicate,
     );
 
     _children = builder.build(astNodes);
@@ -621,6 +631,8 @@ class MarkdownBody extends MarkdownWidget {
     super.linkMouseCursor,
     super.linkMouseCursorRef,
     super.gutter,
+    super.columnWidth,
+    super.wideBlockPredicate,
   });
 
   /// If [shrinkWrap] is `true`, [MarkdownBody] will take the minimum height

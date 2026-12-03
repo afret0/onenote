@@ -1,0 +1,139 @@
+import 'package:flutter/material.dart';
+
+import 'theme.dart';
+
+const assetResizeMinWidth = 320.0;
+
+typedef ResizableAssetBuilder = Widget Function(
+    BuildContext context, double? width);
+
+class AssetWidthScope extends InheritedWidget {
+  const AssetWidthScope({
+    super.key,
+    required this.widths,
+    required super.child,
+  });
+
+  final Map<String, double> widths;
+
+  static AssetWidthScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AssetWidthScope>();
+
+  @override
+  bool updateShouldNotify(AssetWidthScope oldWidget) =>
+      !identical(widths, oldWidget.widths);
+}
+
+class ResizableAssetBox extends StatefulWidget {
+  const ResizableAssetBox({
+    super.key,
+    required this.assetId,
+    required this.builder,
+    this.onResize,
+  });
+
+  final String assetId;
+  final ResizableAssetBuilder builder;
+  final void Function(double width)? onResize;
+
+  @override
+  State<ResizableAssetBox> createState() => _ResizableAssetBoxState();
+}
+
+class _ResizableAssetBoxState extends State<ResizableAssetBox> {
+  final GlobalKey _stackKey = GlobalKey();
+  double? _dragWidth;
+  double _dragLo = assetResizeMinWidth;
+  double _dragHi = double.infinity;
+  bool _hoverHandle = false;
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(ResizableAssetBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.assetId != widget.assetId) {
+      _dragWidth = null;
+      _dragging = false;
+    }
+  }
+
+  void _startDrag(double avail) {
+    final base = _stackKey.currentContext?.size?.width ?? avail;
+    _dragLo = base < assetResizeMinWidth ? base : assetResizeMinWidth;
+    _dragHi = avail < _dragLo ? _dragLo : avail;
+    setState(() {
+      _dragging = true;
+      _dragWidth = base.clamp(_dragLo, _dragHi);
+    });
+  }
+
+  void _endDrag() {
+    final w = _dragWidth;
+    setState(() {
+      _dragging = false;
+      _dragWidth = null;
+    });
+    if (w != null && widget.onResize != null) {
+      widget.onResize!(w);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    final onResize = widget.onResize;
+    return LayoutBuilder(builder: (context, constraints) {
+      final avail = constraints.maxWidth;
+      final stored = AssetWidthScope.maybeOf(context)?.widths[widget.assetId];
+      final fixed = _dragWidth ?? stored;
+      final lo = avail < assetResizeMinWidth ? avail : assetResizeMinWidth;
+      final width = fixed?.clamp(lo, avail);
+      final content = widget.builder(context, width);
+      if (onResize == null) {
+        return content;
+      }
+      final active = _dragging || _hoverHandle;
+      return Stack(
+        key: _stackKey,
+        clipBehavior: Clip.none,
+        children: [
+          content,
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: 8,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              onEnter: (_) => setState(() => _hoverHandle = true),
+              onExit: (_) => setState(() => _hoverHandle = false),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (_) => _startDrag(avail),
+                onHorizontalDragUpdate: (d) => setState(() {
+                  _dragWidth = (_dragWidth! + d.delta.dx).clamp(_dragLo, _dragHi);
+                }),
+                onHorizontalDragEnd: (_) => _endDrag(),
+                onHorizontalDragCancel: () => setState(() {
+                  _dragging = false;
+                  _dragWidth = null;
+                }),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    width: 3,
+                    height: double.infinity,
+                    decoration: BoxDecoration(
+                      color: t.accent.withValues(alpha: active ? 0.9 : 0),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+  }
+}

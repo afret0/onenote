@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../clip/mhtml_html.dart';
 import '../data/attachment_store.dart';
+import 'asset_resize.dart';
 import 'theme.dart';
 
 bool get clipPageEmbedSupported =>
@@ -22,10 +23,12 @@ bool isClipPageLinkText(String text) {
 }
 
 class ClipPageLinkBuilder extends MarkdownElementBuilder {
-  ClipPageLinkBuilder(this.store, {this.onOpenExternal});
+  ClipPageLinkBuilder(this.store,
+      {this.onOpenExternal, this.onResize});
 
   final AttachmentStore store;
   final void Function(String id)? onOpenExternal;
+  final void Function(String id, double width)? onResize;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -46,11 +49,21 @@ class ClipPageLinkBuilder extends MarkdownElementBuilder {
     if (!isClipPageLinkText(text)) {
       return null;
     }
-    return ClipPageEmbed(
+    final id = match.group(1)!;
+    final embed = ClipPageEmbed(
       store: store,
-      id: match.group(1)!,
+      id: id,
       name: text,
       onOpenExternal: onOpenExternal,
+    );
+    if (onResize == null) {
+      return embed;
+    }
+    return ResizableAssetBox(
+      assetId: id,
+      onResize: (w) => onResize!(id, w),
+      builder: (context, width) =>
+          width == null ? embed : SizedBox(width: width, child: embed),
     );
   }
 }

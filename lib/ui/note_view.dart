@@ -1944,14 +1944,14 @@ class NoteViewState extends State<NoteView> {
                           controller: _renderScroll,
                           padding: const EdgeInsets.fromLTRB(
                               0, spaceLg, 0, spaceXxl),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                  maxWidth: _noteColumnWidth + spaceLg * 2),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Padding(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                      maxWidth: _noteColumnWidth + spaceLg * 2),
+                                  child: Padding(
                                     padding: const EdgeInsets.fromLTRB(
                                         spaceLg, 0, spaceLg, spaceLg),
                                     child: SizedBox(
@@ -1962,29 +1962,38 @@ class NoteViewState extends State<NoteView> {
                                       ),
                                     ),
                                   ),
-                                  if (_contentNoKey)
-                                    _lockedContentCard(t)
-                                  else
-                                    MarkdownView(
-                                      content: note.content,
-                                      gutter: spaceLg.toDouble(),
-                                      attachments:
-                                          state.attachmentsFor(widget.noteId),
-                                      onAttachmentLink: _openAttachment,
-                                      onAttachmentPdfTap: _openPdfViewer,
-                                      onAttachmentImageTap: _openImageViewer,
-                                      onAttachmentContext: _attachmentContext,
-                                      onToggleTask: _toggleTask,
-                                      highlightQuery:
-                                          _effectiveHighlightQuery,
-                                      highlightActiveIndex: _matchIndex,
-                                      highlightController: _highlight,
-                                      tocController: _toc,
-                                      tint: tocTint,
-                                    ),
-                                ],
+                                ),
                               ),
-                            ),
+                              if (_contentNoKey)
+                                Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                        maxWidth:
+                                            _noteColumnWidth + spaceLg * 2),
+                                    child: _lockedContentCard(t),
+                                  ),
+                                )
+                              else
+                                MarkdownView(
+                                  content: note.content,
+                                  gutter: spaceLg.toDouble(),
+                                  columnWidth: _noteColumnWidth,
+                                  assetWidths: state.assetWidths,
+                                  onAssetResize: state.setAssetWidth,
+                                  attachments:
+                                      state.attachmentsFor(widget.noteId),
+                                  onAttachmentLink: _openAttachment,
+                                  onAttachmentPdfTap: _openPdfViewer,
+                                  onAttachmentImageTap: _openImageViewer,
+                                  onAttachmentContext: _attachmentContext,
+                                  onToggleTask: _toggleTask,
+                                  highlightQuery: _effectiveHighlightQuery,
+                                  highlightActiveIndex: _matchIndex,
+                                  highlightController: _highlight,
+                                  tocController: _toc,
+                                  tint: tocTint,
+                                ),
+                            ],
                           ),
                         ),
                         Positioned.fill(

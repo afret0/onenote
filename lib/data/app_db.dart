@@ -171,6 +171,7 @@ class AppDb extends _$AppDb {
   static const searchScopeKey = 'searchScope';
   static const paneWidthSidebarKey = 'paneWidth:sidebar';
   static const paneWidthListKey = 'paneWidth:list';
+  static const assetWidthPrefix = 'assetWidth:';
   static const uiFontKey = 'uiFont';
   static const localFontsKey = 'localFonts';
   static const uiFontScaleKey = 'uiFontScale';
@@ -922,6 +923,13 @@ class AppDb extends _$AppDb {
 
   Future<void> deleteSetting(String key) =>
       (delete(settings)..where((t) => t.key.equals(key))).go();
+
+  Future<Map<String, String>> settingsWithPrefix(String prefix) async {
+    final rows = await (select(settings)
+          ..where((t) => t.key.like('$prefix%')))
+        .get();
+    return {for (final row in rows) row.key: row.value};
+  }
 
   Future<Map<String, String>> allSettings() async {
     final rows = await select(settings).get();

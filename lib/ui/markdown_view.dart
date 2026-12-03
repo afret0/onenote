@@ -11,6 +11,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../data/attachment_refs.dart';
 import '../data/attachment_store.dart';
 import '../data/markdown_tasks.dart';
+import 'asset_resize.dart';
 import 'attachment_image.dart';
 import 'attachment_link.dart';
 import 'clip_page_view.dart';
@@ -33,6 +34,9 @@ class MarkdownView extends StatefulWidget {
     this.tocController,
     this.tint,
     this.gutter = 0,
+    this.columnWidth,
+    this.assetWidths,
+    this.onAssetResize,
   });
 
   final String content;
@@ -51,6 +55,9 @@ class MarkdownView extends StatefulWidget {
   final MarkdownTocController? tocController;
   final Color? tint;
   final double gutter;
+  final double? columnWidth;
+  final Map<String, double>? assetWidths;
+  final void Function(String id, double width)? onAssetResize;
 
   @override
   State<MarkdownView> createState() => _MarkdownViewState();
@@ -99,11 +106,19 @@ class _MarkdownViewState extends State<MarkdownView> {
     final t = inkOf(context);
     final content = widget.content;
     if (content.trim().isEmpty) {
-      return Text('这篇笔记还没有内容，点「编辑」开始书写。',
+      final empty = Text('这篇笔记还没有内容，点「编辑」开始书写。',
           style: Theme.of(context)
               .textTheme
               .bodyMedium
               ?.copyWith(color: t.inkFaint));
+      final cap = widget.columnWidth;
+      return cap == null
+          ? empty
+          : Center(
+              child: ConstrainedBox(
+                  constraints:
+                      BoxConstraints(maxWidth: cap + widget.gutter * 2),
+                  child: empty));
     }
     final contentScale = t.noteFontSize * t.fontScale / 16;
     if (_sheet == null ||
@@ -213,15 +228,21 @@ class _MarkdownViewState extends State<MarkdownView> {
       final pdfTap = widget.onAttachmentPdfTap;
       attachmentBuilders = {
         'img': AttachmentImageBuilder(store,
-            refCounter: counter, onTap: imageTap, onContext: onContext),
+            refCounter: counter,
+            onTap: imageTap,
+            onContext: onContext,
+            onResize: widget.onAssetResize),
         'a': _ChainLinkBuilder([
           if (onContext != null && pdfTap != null)
             AttachmentLinkBuilder(
                 store: store,
                 refCounter: counter,
                 mouseCursor: linkCursor,
-                mouseCursorRef: _linkCursor),
-          ClipPageLinkBuilder(store, onOpenExternal: widget.onAttachmentLink),
+                mouseCursorRef: _linkCursor,
+                onResize: widget.onAssetResize),
+          ClipPageLinkBuilder(store,
+              onOpenExternal: widget.onAttachmentLink,
+              onResize: widget.onAssetResize),
         ]),
       };
     }
@@ -235,7 +256,9 @@ class _MarkdownViewState extends State<MarkdownView> {
     var checkboxCalls = 0;
     return TextSelectionTheme(
       data: TextSelectionThemeData(selectionColor: selectionColor),
-      child: Listener(
+      child: AssetWidthScope(
+        widths: widget.assetWidths ?? const {},
+        child: Listener(
       onPointerDown: (e) => _pointerButtons = e.buttons,
       onPointerUp: _onPointerUp,
       child: KeyedSubtree(
@@ -245,6 +268,9 @@ class _MarkdownViewState extends State<MarkdownView> {
       selectable: true,
       fitContent: false,
       gutter: widget.gutter,
+      columnWidth: widget.columnWidth,
+      wideBlockPredicate:
+          widget.columnWidth == null ? null : _wideAssetBlock,
       linkRefOrdinal: linkOrdinal,
       linkMouseCursor: linkCursor,
       linkMouseCursorRef: _linkCursor,
@@ -290,6 +316,7 @@ class _MarkdownViewState extends State<MarkdownView> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(href)));
       },
         ),
+      ),
       ),
       ),
     );
@@ -560,6 +587,27 @@ class _TaskCheckboxState extends State<_TaskCheckbox> {
     );
   }
 }
+bool _wideAssetBlock(md.Element element) {
+  if (element.tag == 'img' &&
+      AttachmentStore.refPattern.hasMatch(element.attributes['src'] ?? '')) {
+    return true;
+  }
+  if (element.tag == 'a' &&
+      AttachmentStore.refPattern.hasMatch(element.attributes['href'] ?? '')) {
+    final text = element.textContent;
+    if (isPdfLinkText(text) ||
+        (clipPageEmbedSupported && isClipPageLinkText(text))) {
+      return true;
+    }
+  }
+  for (final child in element.children ?? const <md.Node>[]) {
+    if (child is md.Element && _wideAssetBlock(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class _ChainLinkBuilder extends MarkdownElementBuilder {
   _ChainLinkBuilder(this._chain);
 
