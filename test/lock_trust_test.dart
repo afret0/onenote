@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:local_auth_platform_interface/local_auth_platform_interface.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/password_lock.dart';
+import 'package:onenote/lock/bio_binding.dart';
 import 'package:onenote/state/app_state.dart';
 import 'package:onenote/sync/sync_engine.dart';
 import 'package:onenote/ui/home_page.dart';
@@ -204,8 +205,9 @@ void main() {
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
-      await db.setSetting(
-          AppDb.appLockKey, PasswordLock.create('pass', 1000).encode());
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     await pumpGateRaw(tester, db, (d, s) => entered = d);

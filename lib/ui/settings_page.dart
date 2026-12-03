@@ -1308,7 +1308,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 _SwitchRow(
                   icon: Icons.fingerprint,
                   title: '生物识别解锁',
-                  subtitle: '锁屏与笔记本/笔记解锁可用指纹 / 面容 / 系统密码快速解锁',
+                  subtitle: '锁屏与笔记本/笔记在本机输对过一次密码后，可用指纹 / 面容 / 系统密码快速解锁；密码变更后需重新输一次',
                   value: state.lockBio,
                   onChanged: state.setLockBio,
                 ),

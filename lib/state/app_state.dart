@@ -17,6 +17,7 @@ import '../data/bg_theme.dart';
 import '../data/font_catalog.dart';
 import '../data/font_store.dart';
 import '../data/password_lock.dart';
+import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
 import '../richtext/markdown_codec.dart';
 import '../sync/diff3.dart';
@@ -628,6 +629,7 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('setNotebookPassword');
     final lock = PasswordLock.create(password, db.clock());
     await db.setNotebookLock(id, lock.encode());
+    await BioBinding.clear(globalDb, BioBinding.notebookKey(id));
     await refresh();
     grantUnlock('$_notebookScopePrefix$id');
     _pushAfterWrite('setNotebookPassword');
@@ -636,6 +638,7 @@ class AppState extends ChangeNotifier {
   Future<void> removeNotebookPassword(String id) async {
     await _pullBeforeWrite('removeNotebookPassword');
     await db.setNotebookLock(id, null);
+    await BioBinding.clear(globalDb, BioBinding.notebookKey(id));
     _unlockUntil.remove('$_notebookScopePrefix$id');
     await refresh();
     _pushAfterWrite('removeNotebookPassword');
@@ -645,6 +648,7 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('setNotePassword');
     final lock = PasswordLock.create(password, db.clock());
     await db.setNoteLock(id, lock.encode());
+    await BioBinding.clear(globalDb, BioBinding.noteKey(id));
     await refresh();
     grantUnlock('note:$id');
     _pushAfterWrite('setNotePassword');
@@ -653,6 +657,7 @@ class AppState extends ChangeNotifier {
   Future<void> removeNotePassword(String id) async {
     await _pullBeforeWrite('removeNotePassword');
     await db.setNoteLock(id, null);
+    await BioBinding.clear(globalDb, BioBinding.noteKey(id));
     _unlockUntil.remove('note:$id');
     await refresh();
     _pushAfterWrite('removeNotePassword');
@@ -662,6 +667,7 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('setAppPassword');
     final lock = PasswordLock.create(password, db.clock());
     await db.setSetting(AppDb.appLockKey, lock.encode());
+    await BioBinding.clear(globalDb, BioBinding.appKey(spaceId));
     appLock = lock;
     if (!systemLockTrusted) {
       grantAppUnlock();
@@ -716,6 +722,7 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('removeAppPassword');
     final cleared = PasswordLock.clearedAt(db.clock());
     await db.setSetting(AppDb.appLockKey, cleared.encode());
+    await BioBinding.clear(globalDb, BioBinding.appKey(spaceId));
     appLock = cleared;
     _unlockUntil.remove(_appLeaseKey);
     _pushAfterWrite('removeAppPassword');
@@ -756,6 +763,7 @@ class AppState extends ChangeNotifier {
     }
     await _pullBeforeWrite('deletePrivacySpace');
     await sync.destroyPrivacySpaceData(ref.id);
+    await BioBinding.clear(globalDb, BioBinding.appKey(ref.id));
     final cleared = PrivacySpaceRef.clearedAt(db.clock());
     await db.setSetting(AppDb.privacySpaceKey, cleared.encode());
     privacyRef = cleared;

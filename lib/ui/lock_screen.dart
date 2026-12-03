@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/app_db.dart';
 import '../data/password_lock.dart';
 import '../lock/app_focus.dart';
+import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
 import '../lock/silent_verify.dart';
 import '../state/lock_attempts.dart';
@@ -82,7 +83,9 @@ class _LockGateState extends State<LockGate> {
     }
     final bioEnabled =
         await widget.globalDb.getSetting(AppDb.lockBioKey) != '0';
-    final bio = bioEnabled && await Biometrics.available();
+    final bio = bioEnabled &&
+        await Biometrics.available() &&
+        await _bioTargetBound();
     final autoBio =
         !widget.forcePassword && bio && await Biometrics.hasEnrolledBiometrics();
     final cooling = await _rootAttempts.cooldownRemainingMs();
@@ -129,6 +132,28 @@ class _LockGateState extends State<LockGate> {
     }
     developer.log('hit, 已录入生物识别自动弹出认证');
     await _bioUnlock();
+  }
+
+  Future<bool> _bioTargetBound() async {
+    final remembered =
+        await widget.globalDb.getSetting(AppDb.lockBioSpaceKey) ?? '';
+    var db = widget.globalDb;
+    if (remembered.isNotEmpty) {
+      db = AppDb(AppDb.openExecutor(name: AppDb.spaceDbName(remembered)));
+    }
+    try {
+      final lock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
+      if (lock == null || !lock.active) {
+        developer.log('skip, 指纹目标空间无有效锁, spaceId: $remembered');
+        return false;
+      }
+      return await BioBinding.bound(
+          widget.globalDb, BioBinding.appKey(remembered), lock);
+    } finally {
+      if (db != widget.globalDb) {
+        await db.close();
+      }
+    }
   }
 
   Future<List<PasswordLock>> _collectAutoLocks() async {
@@ -278,6 +303,10 @@ class _LockGateState extends State<LockGate> {
               developer.log('fail, 补记密码长度失败不阻塞解锁, err: $err');
             }
           }
+          if (matched) {
+            await BioBinding.bind(
+                widget.globalDb, BioBinding.appKey(spaceId), lock);
+          }
           developer.log(
               'done, 密码解锁成功, spaceId: ${spaceId ?? ''}, depth: $depth');
           await _enter(db, spaceId, opened);
@@ -414,6 +443,21 @@ class _LockGateState extends State<LockGate> {
       }
       return;
     }
+    if (!await BioBinding.bound(
+        widget.globalDb, BioBinding.appKey(spaceId), lock)) {
+      developer.log('skip, 指纹绑定已失效要求先输密码, spaceId: $spaceId');
+      if (db != widget.globalDb) {
+        await db.close();
+      }
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _bioAvailable = false;
+          _error = '指纹绑定已失效，请输入密码';
+        });
+      }
+      return;
+    }
     developer.log('done, 生物识别解锁成功, spaceId: $spaceId');
     await _enter(db, spaceId.isEmpty ? null : spaceId, []);
   }
@@ -445,7 +489,9 @@ class _LockGateState extends State<LockGate> {
                 ),
                 const SizedBox(height: spaceXs),
                 Text(
-                  '输入密码解锁',
+                  _bioAvailable
+                      ? '输入密码或用已绑定的指纹解锁'
+                      : '输入密码解锁，输对一次后本机可用指纹',
                   textAlign: TextAlign.center,
                   style: Theme.of(context)
                       .textTheme

@@ -10,6 +10,7 @@ import 'package:local_auth_platform_interface/local_auth_platform_interface.dart
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/password_lock.dart';
 import 'package:onenote/lock/app_focus.dart';
+import 'package:onenote/lock/bio_binding.dart';
 import 'package:onenote/sync/sync_engine.dart';
 import 'package:onenote/ui/lock_screen.dart';
 import 'package:onenote/ui/theme.dart';
@@ -137,6 +138,8 @@ void main() {
       final childLock =
           PasswordLock.parse(await entered!.getSetting(AppDb.appLockKey));
       expect(childLock!.verify('secret-pass'), isTrue);
+      expect(await db.getSetting(BioBinding.appKey('gate-space-1')),
+          BioBinding.fingerprint(childLock));
     });
   });
 
@@ -163,8 +166,9 @@ void main() {
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
-      await db.setSetting(
-          AppDb.appLockKey, PasswordLock.create('pass', 1000).encode());
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     await pumpGateRaw(tester, db, (d, s) => entered = d);
@@ -179,8 +183,9 @@ void main() {
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
-      await db.setSetting(
-          AppDb.appLockKey, PasswordLock.create('pass', 1000).encode());
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     await pumpGateRaw(tester, db, (d, s) => entered = d);
@@ -194,8 +199,9 @@ void main() {
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
-      await db.setSetting(
-          AppDb.appLockKey, PasswordLock.create('right-pass', 1000).encode());
+      final lock = PasswordLock.create('right-pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     await pumpGateRaw(tester, db, (d, s) => entered = d);
@@ -217,8 +223,9 @@ void main() {
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
-      await db.setSetting(
-          AppDb.appLockKey, PasswordLock.create('pass', 1000).encode());
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     await pumpGateRaw(tester, db, (d, s) => entered = d);
@@ -232,13 +239,168 @@ void main() {
     expect(fake.authCalls, 1);
   });
 
-  testWidgets('后台锁屏不自动弹指纹, 回到前台才弹', (WidgetTester tester) async {
+  testWidgets('未绑定指纹不自动弹也无指纹按钮, 输对一次后重启自动弹',
+      (WidgetTester tester) async {
     final fake = FakeLocalAuth(enrolled: const [BiometricType.fingerprint]);
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
       await db.setSetting(
           AppDb.appLockKey, PasswordLock.create('pass', 1000).encode());
+    });
+    AppDb? entered;
+    await pumpGateRaw(tester, db, (d, s) => entered = d);
+    await pumpUntil(
+        tester, () => find.text('onenote 已锁定').evaluate().isNotEmpty);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(fake.authCalls, 0);
+    expect(find.byIcon(Icons.fingerprint), findsNothing);
+    expect(find.text('输入密码解锁，输对一次后本机可用指纹'), findsOneWidget);
+    expect(entered, isNull);
+
+    await tester.enterText(find.byType(TextField), 'pass');
+    await pumpUntil(tester, () => entered != null);
+    expect(entered, same(db));
+    await tester.runAsync(() async {
+      final lock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
+      expect(await db.getSetting(BioBinding.appKey(null)),
+          BioBinding.fingerprint(lock!));
+    });
+
+    AppDb? second;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: LockGate(
+          key: const ValueKey('second'),
+          globalDb: db,
+          onUnlocked: (d, s) => second = d),
+    ));
+    await pumpUntil(tester, () => second != null);
+    expect(second, same(db));
+    expect(fake.authCalls, 1);
+  });
+
+  testWidgets('密码变更后指纹绑定失效, 需再输一次才恢复', (WidgetTester tester) async {
+    final fake = FakeLocalAuth(enrolled: const [BiometricType.fingerprint]);
+    LocalAuthPlatform.instance = fake;
+    final db = track(AppDb(NativeDatabase.memory()));
+    await tester.runAsync(() async {
+      final old = PasswordLock.create('old-pass', 1000);
+      await BioBinding.bind(db, BioBinding.appKey(null), old);
+      await db.setSetting(
+          AppDb.appLockKey, PasswordLock.create('new-pass', 2000).encode());
+    });
+    AppDb? entered;
+    await pumpGateRaw(tester, db, (d, s) => entered = d);
+    await pumpUntil(
+        tester, () => find.text('onenote 已锁定').evaluate().isNotEmpty);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(fake.authCalls, 0);
+    expect(find.byIcon(Icons.fingerprint), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'new-pass');
+    await pumpUntil(tester, () => entered != null);
+    expect(entered, same(db));
+    await tester.runAsync(() async {
+      final lock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
+      expect(await db.getSetting(BioBinding.appKey(null)),
+          BioBinding.fingerprint(lock!));
+    });
+  });
+
+  testWidgets('记忆隐私空间未绑定不出指纹, 输空间密码绑定后重启自动弹进空间',
+      (WidgetTester tester) async {
+    final fake = FakeLocalAuth(enrolled: const [BiometricType.fingerprint]);
+    LocalAuthPlatform.instance = fake;
+    final db = track(AppDb(NativeDatabase.memory()));
+    late PrivacySpaceRef ref;
+    await tester.runAsync(() async {
+      final rootLock = PasswordLock.create('daily-pass', 1000);
+      await db.setSetting(AppDb.appLockKey, rootLock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), rootLock);
+      ref = PrivacySpaceRef(
+          id: 'gate-space-2',
+          lock: PasswordLock.create('secret-pass', 2000),
+          createAt: 2000);
+      final engine = SyncEngine(db);
+      await engine.provisionPrivacySpace(ref);
+      engine.dispose();
+      await db.setSetting(AppDb.privacySpaceKey, ref.encode());
+      await db.setSetting(AppDb.lockBioSpaceKey, 'gate-space-2');
+    });
+    AppDb? entered;
+    String? enteredSpace;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildInkTheme(Brightness.dark),
+        home: LockGate(globalDb: db, onUnlocked: (d, s) {
+          entered = d;
+          enteredSpace = s;
+        }),
+      ));
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (find.text('onenote 已锁定').evaluate().isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+    });
+    expect(fake.authCalls, 0);
+    expect(find.byIcon(Icons.fingerprint), findsNothing);
+
+    await tester.runAsync(() async {
+      await tester.enterText(find.byType(TextField), 'secret-pass');
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (enteredSpace == null && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    expect(enteredSpace, 'gate-space-2');
+    track(entered!);
+    await tester.runAsync(() async {
+      expect(await db.getSetting(BioBinding.appKey('gate-space-2')),
+          BioBinding.fingerprint(ref.lock));
+    });
+
+    AppDb? second;
+    String? secondSpace;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildInkTheme(Brightness.dark),
+        home: LockGate(
+            key: const ValueKey('second'),
+            globalDb: db,
+            onUnlocked: (d, s) {
+              second = d;
+              secondSpace = s;
+            }),
+      ));
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (secondSpace == null && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    expect(secondSpace, 'gate-space-2');
+    expect(fake.authCalls, 1);
+    track(second!);
+  });
+
+  testWidgets('后台锁屏不自动弹指纹, 回到前台才弹', (WidgetTester tester) async {
+    final fake = FakeLocalAuth(enrolled: const [BiometricType.fingerprint]);
+    LocalAuthPlatform.instance = fake;
+    final db = track(AppDb(NativeDatabase.memory()));
+    await tester.runAsync(() async {
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     AppFocus.debugForeground = false;
@@ -261,8 +423,9 @@ void main() {
     LocalAuthPlatform.instance = fake;
     final db = track(AppDb(NativeDatabase.memory()));
     await tester.runAsync(() async {
-      await db.setSetting(
-          AppDb.appLockKey, PasswordLock.create('pass', 1000).encode());
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await BioBinding.bind(db, BioBinding.appKey(null), lock);
     });
     AppDb? entered;
     AppFocus.debugForeground = false;

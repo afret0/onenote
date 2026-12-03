@@ -4,6 +4,7 @@ import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 
 import '../data/password_lock.dart';
+import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
 import '../lock/silent_verify.dart';
 import '../state/app_state.dart';
@@ -436,6 +437,12 @@ Future<bool> unlockNotebookDialog(
     return true;
   }
   final name = state.notebookName(notebookId);
+  final bindKey = BioBinding.notebookKey(notebookId);
+  final bioAllowed = state.lockBio &&
+      await BioBinding.bound(state.globalDb, bindKey, lock);
+  if (!context.mounted) {
+    return false;
+  }
   var bioUnlocked = false;
   final password = await promptPassword(
     context,
@@ -443,7 +450,7 @@ Future<bool> unlockNotebookDialog(
     subtitle: '「$name」已上锁，验证通过后本次会话内免密',
     attempts: state.attempts,
     lock: lock,
-    onBiometric: state.lockBio
+    onBiometric: bioAllowed
         ? () async {
             final ok = await Biometrics.authenticate('解锁笔记本');
             if (ok) {
@@ -461,6 +468,7 @@ Future<bool> unlockNotebookDialog(
   if (password == null) {
     return false;
   }
+  await BioBinding.bind(state.globalDb, bindKey, lock);
   state.grantNotebookUnlock(notebookId);
   return true;
 }
@@ -481,6 +489,12 @@ Future<bool> unlockNoteDialog(
   if (state.systemLockTrusted || lock == null || !lock.active) {
     return true;
   }
+  final bindKey = BioBinding.noteKey(noteId);
+  final bioAllowed = state.lockBio &&
+      await BioBinding.bound(state.globalDb, bindKey, lock);
+  if (!context.mounted) {
+    return false;
+  }
   var bioUnlocked = false;
   final password = await promptPassword(
     context,
@@ -488,7 +502,7 @@ Future<bool> unlockNoteDialog(
     subtitle: '「${noteDisplayTitle(note)}」已上锁，验证通过后本次会话内免密',
     attempts: state.attempts,
     lock: lock,
-    onBiometric: state.lockBio
+    onBiometric: bioAllowed
         ? () async {
             final ok = await Biometrics.authenticate('解锁笔记');
             if (ok) {
@@ -506,6 +520,7 @@ Future<bool> unlockNoteDialog(
   if (password == null) {
     return false;
   }
+  await BioBinding.bind(state.globalDb, bindKey, lock);
   state.grantNoteUnlock(noteId);
   return true;
 }
@@ -525,6 +540,8 @@ Future<void> setNotebookPasswordFlow(
     if (current == null) {
       return;
     }
+    await BioBinding.bind(
+        state.globalDb, BioBinding.notebookKey(notebookId), existing);
   }
   if (!context.mounted) {
     return;
@@ -554,6 +571,11 @@ Future<void> removeNotebookPasswordFlow(
   if (current == null || !context.mounted) {
     return;
   }
+  await BioBinding.bind(
+      state.globalDb, BioBinding.notebookKey(notebookId), existing);
+  if (!context.mounted) {
+    return;
+  }
   final ok = await confirm(context,
       title: '移除笔记本密码',
       message: '移除后所有设备打开该笔记本都不再需要密码。',
@@ -578,6 +600,8 @@ Future<void> setNotePasswordFlow(
     if (current == null) {
       return;
     }
+    await BioBinding.bind(
+        state.globalDb, BioBinding.noteKey(noteId), existing);
   }
   if (!context.mounted) {
     return;
@@ -605,6 +629,10 @@ Future<void> removeNotePasswordFlow(
     confirmLabel: '验证',
   );
   if (current == null || !context.mounted) {
+    return;
+  }
+  await BioBinding.bind(state.globalDb, BioBinding.noteKey(noteId), existing);
+  if (!context.mounted) {
     return;
   }
   final ok = await confirm(context,

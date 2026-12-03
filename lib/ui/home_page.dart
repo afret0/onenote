@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
+import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
 import '../richtext/markdown_codec.dart';
 import '../state/app_state.dart';
@@ -393,6 +394,12 @@ class _HomePageState extends State<HomePage> {
   Future<void> _openSettings() async {
     final lock = state.appLock;
     if (!state.systemLockTrusted && lock != null && lock.active) {
+      final bindKey = BioBinding.appKey(state.spaceId);
+      final bioAllowed = state.lockBio &&
+          await BioBinding.bound(state.globalDb, bindKey, lock);
+      if (!mounted) {
+        return;
+      }
       var bioUnlocked = false;
       final password = await promptPassword(
         context,
@@ -401,7 +408,7 @@ class _HomePageState extends State<HomePage> {
         attempts: state.attempts,
         lock: lock,
         confirmLabel: '验证',
-        onBiometric: state.lockBio
+        onBiometric: bioAllowed
             ? () async {
                 final ok = await Biometrics.authenticate('进入设置');
                 if (ok) {
@@ -414,6 +421,12 @@ class _HomePageState extends State<HomePage> {
       );
       if (!mounted || (!bioUnlocked && password == null)) {
         developer.log('skip, 设置页密码验证未通过不进入');
+        return;
+      }
+      if (!bioUnlocked) {
+        await BioBinding.bind(state.globalDb, bindKey, lock);
+      }
+      if (!mounted) {
         return;
       }
     }
