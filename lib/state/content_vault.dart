@@ -114,6 +114,76 @@ class ContentVault {
     await sealScope(scope, onlyNoteId: noteId);
   }
 
+  Future<bool> unsealNote(String noteId) async {
+    final note = await db.findNote(noteId);
+    if (note == null) {
+      return false;
+    }
+    final versions = await db.listVersions(noteId);
+    if (!ContentCipher.isEncrypted(note.content) &&
+        versions.every((v) => !ContentCipher.isEncrypted(v.content))) {
+      return true;
+    }
+    final plain = plainOf(note.content);
+    if (plain == null) {
+      developer.log('fail, 密钥缺失无法解密笔记保留原密文, noteId: $noteId');
+      return false;
+    }
+    final plains = <String, String>{};
+    for (final version in versions) {
+      final vPlain = plainOf(version.content);
+      if (vPlain == null) {
+        developer.log(
+            'fail, 密钥缺失无法解密历史版本保留原密文, noteId: $noteId, versionId: ${version.id}');
+        return false;
+      }
+      plains[version.id] = vPlain;
+    }
+    final assetKeys = <String>{
+      ...AppDb.assetKeysOf(note.content, note.assetRefs),
+      for (final v in versions) ...AppDb.assetKeysOf(v.content, v.assetRefs),
+    };
+    await _restorePlainAssets(assetKeys);
+    await db.rewriteNoteContent(
+        noteId, plain, AppDb.encodeAssetKeys(AttachmentStore.referencedIds(plain)));
+    for (final entry in plains.entries) {
+      final vPlain = entry.value;
+      await db.rewriteVersionContent(entry.key, vPlain,
+          AppDb.encodeAssetKeys(AttachmentStore.referencedIds(vPlain)));
+    }
+    developer.log(
+        'done, 单篇笔记已解密回落明文(锁域其它笔记不动), noteId: $noteId, versions: ${plains.length}');
+    return true;
+  }
+
+  Future<void> _restorePlainAssets(Iterable<String> assetKeys) async {
+    final store = _attachments();
+    if (store == null) {
+      return;
+    }
+    for (final assetKey in assetKeys) {
+      if (!assetKey.startsWith(AttachmentStore.encPrefix)) {
+        continue;
+      }
+      final sha = assetKey.split('/').last;
+      if (await store.read(sha) != null) {
+        continue;
+      }
+      final scope = _scopeOfKey(assetKey);
+      final sealed = await store.readKey(assetKey);
+      final plain = sealed == null || scope == null
+          ? null
+          : _decryptBytesAny(scope, sealed);
+      if (plain == null) {
+        developer.log('fail, 密钥缺失无法还原明文附件, assetKey: $assetKey');
+        continue;
+      }
+      final name = await store.nameOfKey(assetKey) ?? sha;
+      await store.save(plain, name);
+      developer.log('done, 明文附件副本已还原, id: $sha, assetKey: $assetKey');
+    }
+  }
+
   Future<void> sealScope(String scope, {String? onlyNoteId}) async {
     if (!hasKey(scope)) {
       developer.log('skip, 无密钥不加密, scope: $scope');

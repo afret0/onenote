@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import '../sync/sync_engine.dart';
 import '../window_setup.dart';
 import 'dialogs.dart';
+import 'move_note_dialog.dart';
 import 'note_view.dart';
 import 'notebook_search_dialog.dart';
 import 'notebook_color_picker.dart';
@@ -296,6 +297,10 @@ class _HomePageState extends State<HomePage> {
                 ? '转为 Markdown'
                 : '转为富文本')),
         PopupMenuItem(
+            value: 'move',
+            enabled: !locked,
+            child: const Text('移动到…')),
+        PopupMenuItem(
             value: 'password',
             child: Text(hasPassword ? '修改密码' : '设置密码')),
         if (hasPassword)
@@ -319,6 +324,8 @@ class _HomePageState extends State<HomePage> {
       await showNoteHistory(context, state: state, noteId: note.id);
     } else if (value == 'format') {
       await _switchNoteFormat(note);
+    } else if (value == 'move') {
+      await _moveNotesFromList(note);
     } else if (value == 'password') {
       await setNotePasswordFlow(context, state, note.id);
     } else if (value == 'removePassword') {
@@ -360,6 +367,37 @@ class _HomePageState extends State<HomePage> {
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('转换失败：内容规范化不稳定，已保持原格式')));
+    }
+  }
+
+  Future<void> _moveNotesFromList(Note note) async {
+    final request = await showMoveNoteDialog(context, state: state, note: note);
+    if (request == null || !mounted) {
+      return;
+    }
+    if (state.isNotebookLocked(request.notebookId)) {
+      final ok = await unlockNotebookDialog(context, state, request.notebookId);
+      if (!ok || !mounted) {
+        return;
+      }
+    }
+    if (state.isNotebookLocked(note.notebookId)) {
+      final ok = await unlockNotebookDialog(context, state, note.notebookId);
+      if (!ok || !mounted) {
+        return;
+      }
+    }
+    final moved =
+        await state.moveNotesToNotebook(request.noteIds, request.notebookId);
+    if (!mounted) {
+      return;
+    }
+    if (moved == 0) {
+      _snack('没有笔记被移动：可能已上锁或缺少内容密钥');
+    } else if (moved < request.noteIds.length) {
+      _snack('已移动 $moved 篇，其余 ${request.noteIds.length - moved} 篇因锁定或缺少密钥未移动');
+    } else {
+      _snack('已移动 $moved 篇到「${state.notebookName(request.notebookId)}」');
     }
   }
 

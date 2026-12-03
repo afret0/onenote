@@ -936,6 +936,64 @@ class AppState extends ChangeNotifier {
     _pushAfterWrite('moveNote');
   }
 
+  Future<int> moveNotesToNotebook(List<String> noteIds, String notebookId) async {
+    if (!notebooks.any((n) => n.id == notebookId)) {
+      developer.log('skip, 目标笔记本不存在拦截移动归属, notebookId: $notebookId');
+      return 0;
+    }
+    await _pullBeforeWrite('moveNotesToNotebook');
+    final targetLock = notebookLock(notebookId);
+    final targetScope = targetLock != null && targetLock.active
+        ? ContentCipher.notebookScope(notebookId)
+        : null;
+    final eligible = <Note>[];
+    for (final id in noteIds) {
+      final note = await db.findNote(id);
+      if (note == null || note.deletedAt != null) {
+        developer.log('skip, 笔记不存在或在回收站拦截移动归属, noteId: $id');
+        continue;
+      }
+      if (note.notebookId == notebookId) {
+        developer.log('skip, 笔记已在目标笔记本, noteId: $id, notebookId: $notebookId');
+        continue;
+      }
+      if (isNoteLocked(id)) {
+        developer.log('skip, 笔记已上锁拦截移动归属, noteId: $id');
+        continue;
+      }
+      final ownLock = PasswordLock.parse(note.lock)?.active == true;
+      if (!ownLock) {
+        final currentScope = ContentCipher.scopeOf(note.content);
+        if (currentScope != targetScope &&
+            !await vault.unsealNote(id)) {
+          developer.log(
+              'fail, 缺少内容密钥无法移动归属保留原笔记本, noteId: $id, currentScope: $currentScope, targetScope: $targetScope');
+          continue;
+        }
+      }
+      eligible.add(note);
+    }
+    if (eligible.isEmpty) {
+      developer.log('skip, 没有可移动的笔记, requested: ${noteIds.length}');
+      return 0;
+    }
+    final movedIds = eligible.map((n) => n.id).toList();
+    await db.assignNotesToNotebook(movedIds, notebookId);
+    for (final note in eligible) {
+      final ownLock = PasswordLock.parse(note.lock)?.active == true;
+      if (!ownLock) {
+        await vault.sealNote(note.id);
+      }
+    }
+    await _pruneSearchExclusions(movedIds.toSet());
+    await refresh();
+    await _persistView();
+    developer.log(
+        'done, 笔记归属移动完成, moved: ${movedIds.length}, requested: ${noteIds.length}, notebookId: $notebookId');
+    _pushAfterWrite('moveNotesToNotebook');
+    return movedIds.length;
+  }
+
   Future<void> deleteNotebook(String id) async {
     if (isNotebookLocked(id)) {
       developer.log('skip, 笔记本已上锁拦截删除, notebookId: $id');

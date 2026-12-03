@@ -815,6 +815,34 @@ class AppDb extends _$AppDb {
         'done, 笔记已移动, noteId: $id, notebookId: ${note.notebookId}, from: $index, to: $target');
   }
 
+  Future<void> assignNotesToNotebook(List<String> ids, String notebookId) async {
+    if (ids.isEmpty) {
+      return;
+    }
+    final siblings = await (select(notes)
+          ..where((t) => t.notebookId.equals(notebookId)))
+        .get();
+    final manual = siblings.any((n) => n.sortKey != null);
+    final minKey = manual
+        ? siblings
+            .map((n) => n.sortKey)
+            .whereType<int>()
+            .reduce((a, b) => a < b ? a : b)
+        : 0;
+    final now = clock();
+    await transaction(() async {
+      for (var i = 0; i < ids.length; i++) {
+        await (update(notes)..where((t) => t.id.equals(ids[i])))
+            .write(NotesCompanion(
+                notebookId: Value(notebookId),
+                sortKey: Value(manual ? minKey - ids.length + i : null),
+                updateAt: Value(now)));
+      }
+    });
+    developer.log(
+        'done, 笔记归属已变更, count: ${ids.length}, notebookId: $notebookId, manual: $manual, noteIds: $ids');
+  }
+
   Future<List<Note>> listAllNotes() => select(notes).get();
 
   Future<List<Note>> listTrash() => (select(notes)
