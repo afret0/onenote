@@ -94,8 +94,10 @@ void main() {
       .ancestor(of: paragraph(text), matching: find.byType(ConstrainedBox))
       .first;
 
-  Future<void> dragHandle(WidgetTester tester, double dx) async {
-    final center = tester.getCenter(resizeHandles().first);
+  Future<void> dragHandle(WidgetTester tester, double dx,
+      {bool left = false}) async {
+    final center =
+        tester.getCenter(left ? resizeHandles().last : resizeHandles().first);
     final gesture = await tester.startGesture(center);
     await gesture.moveBy(const Offset(20, 0));
     await tester.pump();
@@ -142,6 +144,21 @@ void main() {
     });
     expect(state2.assetWidths[imageId], 700);
     expect(tester.getSize(inlineImage()).width, 700);
+  });
+
+  testWidgets('left edge drag mirrors right edge and persists',
+      (tester) async {
+    final (db, state, _, imageId) = await seed(tester);
+    expect(resizeHandles(), findsNWidgets(2));
+    await dragHandle(tester, -300, left: true);
+    expect(tester.getSize(inlineImage()).width, 700);
+    expect(state.assetWidths[imageId], 700);
+    await tester.runAsync(() async {
+      expect(await db.getSetting('${AppDb.assetWidthPrefix}$imageId'), '700');
+    });
+    await dragHandle(tester, 1000, left: true);
+    expect(state.assetWidths[imageId], 320);
+    expect(tester.getSize(inlineImage()).width, 320);
   });
 
   testWidgets('drag left clamps at 320 and window shrink clamps display only',

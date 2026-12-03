@@ -120,7 +120,7 @@ void main() {
     expect(find.text('收起'), findsNothing);
     await tapMenu(tester, '展开');
     expect(pdfHeight(tester), greaterThan(0));
-    expect(resizeHandles(), findsOneWidget);
+    expect(resizeHandles(), findsNWidgets(2));
     expect(state.pdfCollapsed[pdfId], false);
     await tester.runAsync(() async {
       expect(await db.getSetting('${AppDb.pdfCollapsedPrefix}$pdfId'), '0');
@@ -149,7 +149,7 @@ void main() {
     addTearDown(state3.dispose);
     await remount(tester, db, state3, note.id);
     expect(state3.pdfCollapsed[pdfId], false);
-    expect(resizeHandles(), findsOneWidget);
+    expect(resizeHandles(), findsNWidgets(2));
   });
 
   testWidgets('image context menu has no collapse item', (tester) async {

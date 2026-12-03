@@ -48,8 +48,10 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
   double? _dragWidth;
   double _dragLo = assetResizeMinWidth;
   double _dragHi = double.infinity;
-  bool _hoverHandle = false;
+  bool _hoverRight = false;
+  bool _hoverLeft = false;
   bool _dragging = false;
+  bool _dragLeft = false;
 
   @override
   void didUpdateWidget(ResizableAssetBox oldWidget) {
@@ -81,9 +83,66 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
     }
   }
 
+  Widget _edgeHandle(double avail, {required bool left}) {
+    final t = inkOf(context);
+    final active = left
+        ? (_dragging && _dragLeft) || _hoverLeft
+        : (_dragging && !_dragLeft) || _hoverRight;
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      top: 0,
+      bottom: 0,
+      width: 8,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeColumn,
+        onEnter: (_) => setState(() {
+          if (left) {
+            _hoverLeft = true;
+          } else {
+            _hoverRight = true;
+          }
+        }),
+        onExit: (_) => setState(() {
+          if (left) {
+            _hoverLeft = false;
+          } else {
+            _hoverRight = false;
+          }
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) {
+            _dragLeft = left;
+            _startDrag(avail);
+          },
+          onHorizontalDragUpdate: (d) => setState(() {
+            final delta = left ? -d.delta.dx : d.delta.dx;
+            _dragWidth = (_dragWidth! + delta).clamp(_dragLo, _dragHi);
+          }),
+          onHorizontalDragEnd: (_) => _endDrag(),
+          onHorizontalDragCancel: () => setState(() {
+            _dragging = false;
+            _dragWidth = null;
+          }),
+          child: Align(
+            alignment: left ? Alignment.centerLeft : Alignment.centerRight,
+            child: Container(
+              width: 3,
+              height: double.infinity,
+              decoration: BoxDecoration(
+                color: t.accent.withValues(alpha: active ? 0.9 : 0),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final t = inkOf(context);
     final onResize = widget.onResize;
     return LayoutBuilder(builder: (context, constraints) {
       final avail = constraints.maxWidth;
@@ -98,46 +157,13 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
       if (onResize == null || collapsed || narrow) {
         return content;
       }
-      final active = _dragging || _hoverHandle;
       return Stack(
         key: _stackKey,
         clipBehavior: Clip.none,
         children: [
           content,
-          Positioned(
-            right: 0,
-            top: 0,
-            bottom: 0,
-            width: 8,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.resizeColumn,
-              onEnter: (_) => setState(() => _hoverHandle = true),
-              onExit: (_) => setState(() => _hoverHandle = false),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: (_) => _startDrag(avail),
-                onHorizontalDragUpdate: (d) => setState(() {
-                  _dragWidth = (_dragWidth! + d.delta.dx).clamp(_dragLo, _dragHi);
-                }),
-                onHorizontalDragEnd: (_) => _endDrag(),
-                onHorizontalDragCancel: () => setState(() {
-                  _dragging = false;
-                  _dragWidth = null;
-                }),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    width: 3,
-                    height: double.infinity,
-                    decoration: BoxDecoration(
-                      color: t.accent.withValues(alpha: active ? 0.9 : 0),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          _edgeHandle(avail, left: false),
+          _edgeHandle(avail, left: true),
         ],
       );
     });

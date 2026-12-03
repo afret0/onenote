@@ -130,6 +130,6 @@ void main() {
     tester.view.physicalSize = const Size(1400, 900);
     await tester.pumpWidget(box());
     await tester.pumpAndSettle();
-    expect(handle, findsOneWidget);
+    expect(handle, findsNWidgets(2));
   });
 }
