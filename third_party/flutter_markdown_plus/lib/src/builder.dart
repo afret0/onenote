@@ -110,6 +110,8 @@ abstract class MarkdownBuilderDelegate {
   TextSpan formatText(MarkdownStyleSheet styleSheet, String code);
 
   GlobalKey paragraphKey(int ordinal);
+
+  GlobalKey assetKey(String id);
 }
 
 /// A [TextSpan] for a markdown link that behaves as plain selectable text.
@@ -241,6 +243,7 @@ class MarkdownBuilder implements md.NodeVisitor {
     this.gutter = 0,
     this.columnWidth,
     this.wideBlockPredicate,
+    this.blockTextAlign,
   });
 
   /// A delegate that controls how link and `pre` elements behave.
@@ -259,6 +262,9 @@ class MarkdownBuilder implements md.NodeVisitor {
   final double gutter;
 
   final double? columnWidth;
+
+  final TextAlign? Function(md.Element element)? blockTextAlign;
+  TextAlign? _blockTextAlignOverride;
 
   final bool Function(md.Element element)? wideBlockPredicate;
 
@@ -328,6 +334,7 @@ class MarkdownBuilder implements md.NodeVisitor {
   final List<int> _linkOrdinals = <int>[];
   int _highlightParagraphOrdinal = 0;
   int _paragraphOrdinal = 0;
+  final Map<String, int> _assetOrdinals = <String, int>{};
   String? _currentBlockTag;
   String? _lastVisitedTag;
   bool _isInBlockquote = false;
@@ -344,6 +351,7 @@ class MarkdownBuilder implements md.NodeVisitor {
     _isInBlockquote = false;
     _highlightParagraphOrdinal = 0;
     _paragraphOrdinal = 0;
+    _assetOrdinals.clear();
     highlightController?.reset();
     tocController?.beginBuild();
 
@@ -422,6 +430,7 @@ class MarkdownBuilder implements md.NodeVisitor {
         bElement.nextListIndex = start;
       }
       _blocks.add(bElement);
+      _blockTextAlignOverride = blockTextAlign?.call(element);
     } else {
       if (tag == 'a') {
         final String? text = extractTextFromElement(element);
@@ -539,7 +548,8 @@ class MarkdownBuilder implements md.NodeVisitor {
                 style: _inlines.last.style,
                 text: trimText(text.text),
               ),
-        textAlign: _textAlignForBlockTag(_currentBlockTag),
+        textAlign:
+            _blockTextAlignOverride ?? _textAlignForBlockTag(_currentBlockTag),
       );
     }
     if (child != null) {
@@ -558,12 +568,18 @@ class MarkdownBuilder implements md.NodeVisitor {
       _addAnonymousBlockIfNeeded();
 
       final _BlockElement current = _blocks.removeLast();
+      final blockAlign = _blockTextAlignOverride;
+      _blockTextAlignOverride = null;
 
       Widget defaultChild() {
         if (current.children.isNotEmpty) {
           return Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: fitContent ? CrossAxisAlignment.start : CrossAxisAlignment.stretch,
+            crossAxisAlignment: fitContent
+                ? CrossAxisAlignment.start
+                : blockAlign == TextAlign.center
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.stretch,
             children: current.children,
           );
         } else {
@@ -578,6 +594,9 @@ class MarkdownBuilder implements md.NodeVisitor {
             _inlines.isNotEmpty ? _inlines.last.style : null,
           ) ??
           defaultChild();
+      if (builders.containsKey(tag) && (tag == 'img' || tag == 'a')) {
+        child = KeyedSubtree(key: _assetStateKey(element), child: child);
+      }
 
       if (_isListTag(tag)) {
         assert(_listIndents.isNotEmpty);
@@ -671,7 +690,12 @@ class MarkdownBuilder implements md.NodeVisitor {
         );
       }
 
-      if (gutter > 0 && _blocks.length == 1) {
+      final centerWide = columnWidth != null &&
+          tag == 'p' &&
+          (wideBlockPredicate?.call(element) ?? false) &&
+          (blockTextAlign?.call(element) ?? TextAlign.start) ==
+              TextAlign.center;
+      if (gutter > 0 && _blocks.length == 1 && !centerWide) {
         child = _GutterBox(
           inset: gutter,
           clampHits: !_isListTag(tag) && tag != 'pre' && tag != 'table',
@@ -679,16 +703,32 @@ class MarkdownBuilder implements md.NodeVisitor {
         );
       }
 
-      if (columnWidth != null &&
-          _blocks.length == 1 &&
-          !(tag == 'p' && (wideBlockPredicate?.call(element) ?? false))) {
-        child = Center(
-          child: ConstrainedBox(
-            constraints:
-                BoxConstraints(maxWidth: columnWidth! + gutter * 2),
-            child: child,
-          ),
-        );
+      if (columnWidth != null && _blocks.length == 1) {
+        final cap = columnWidth! + gutter * 2;
+        if (tag == 'p' && (wideBlockPredicate?.call(element) ?? false)) {
+          final built = child;
+          if (centerWide) {
+            child = SizedBox(
+              width: double.infinity,
+              child: Center(child: built),
+            );
+          } else {
+            child = LayoutBuilder(builder: (context, constraints) {
+              final left = (constraints.maxWidth - cap) / 2;
+              return Padding(
+                padding: EdgeInsets.only(left: left > 0 ? left : 0),
+                child: built,
+              );
+            });
+          }
+        } else {
+          child = Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: cap),
+              child: child,
+            ),
+          );
+        }
       }
 
       _addBlockChild(child);
@@ -721,9 +761,12 @@ class MarkdownBuilder implements md.NodeVisitor {
           // existing inline children — replacing only children[0] leaves any
           // siblings (e.g. link text split on a `_`/`*` delimiter) to leak
           // through to the parent and render twice. See issue #132.
+          final Widget keyed = (tag == 'img' || tag == 'a')
+              ? KeyedSubtree(key: _assetStateKey(element), child: child)
+              : child;
           current.children
             ..clear()
-            ..add(child);
+            ..add(keyed);
         }
       } else if (tag == 'img') {
         // create an image widget for this image
@@ -1001,7 +1044,8 @@ class MarkdownBuilder implements md.NodeVisitor {
     EdgeInsets textPadding = EdgeInsets.zero;
     if (_isBlockTag(_currentBlockTag)) {
       blockAlignment = _wrapAlignmentForBlockTag(_currentBlockTag);
-      textAlign = _textAlignForBlockTag(_currentBlockTag);
+      textAlign =
+          _blockTextAlignOverride ?? _textAlignForBlockTag(_currentBlockTag);
       textPadding = _textPaddingForBlockTag(_currentBlockTag);
 
       if (paddingBuilders.containsKey(_currentBlockTag)) {
@@ -1398,6 +1442,13 @@ class MarkdownBuilder implements md.NodeVisitor {
   }
 
   GlobalKey _nextParagraphKey() => delegate.paragraphKey(_paragraphOrdinal++);
+
+  GlobalKey _assetStateKey(md.Element element) {
+    final id = element.attributes['src'] ?? element.attributes['href'] ?? '';
+    final n = _assetOrdinals[id] ?? 0;
+    _assetOrdinals[id] = n + 1;
+    return delegate.assetKey('$id#$n');
+  }
 
   bool _containsWidgetSpan(InlineSpan span) {
     if (span is WidgetSpan) {

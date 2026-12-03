@@ -67,6 +67,9 @@ class MarkdownView extends StatefulWidget {
 }
 
 class _MarkdownViewState extends State<MarkdownView> {
+  TextAlign? _blockAlign(md.Element element) =>
+      _centerResizedAssetBlock(element, widget.assetWidths ?? const {});
+
   MarkdownStyleSheet? _sheet;
   InkTokens? _sheetTokens;
   double _sheetScale = -1;
@@ -276,6 +279,8 @@ class _MarkdownViewState extends State<MarkdownView> {
       columnWidth: widget.columnWidth,
       wideBlockPredicate:
           widget.columnWidth == null ? null : _wideAssetBlock,
+      blockTextAlign: widget.columnWidth == null ? null : _blockAlign,
+      blockTextAlignRevision: widget.assetWidths,
       linkRefOrdinal: linkOrdinal,
       linkMouseCursor: linkCursor,
       linkMouseCursorRef: _linkCursor,
@@ -593,6 +598,31 @@ class _TaskCheckboxState extends State<_TaskCheckbox> {
     );
   }
 }
+TextAlign? _centerResizedAssetBlock(
+    md.Element element, Map<String, double> widths) {
+  if (widths.isEmpty || !_hasResizedAsset(element, widths)) {
+    return null;
+  }
+  return TextAlign.center;
+}
+
+bool _hasResizedAsset(md.Node node, Map<String, double> widths) {
+  if (node is! md.Element) {
+    return false;
+  }
+  final src = node.attributes['src'] ?? node.attributes['href'] ?? '';
+  final m = AttachmentStore.refPattern.firstMatch(src);
+  if (m != null && widths.containsKey(m.group(1))) {
+    return true;
+  }
+  for (final child in node.children ?? const <md.Node>[]) {
+    if (_hasResizedAsset(child, widths)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool _wideAssetBlock(md.Element element) {
   if (element.tag == 'img' &&
       AttachmentStore.refPattern.hasMatch(element.attributes['src'] ?? '')) {

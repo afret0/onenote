@@ -114,12 +114,12 @@ void main() {
     expect(tester.getSize(inlineImage()).width, 400);
     expect(tester.getSize(columnBox('middle text')).width, 732);
 
-    await dragHandle(tester, 340);
-    expect(tester.getSize(inlineImage()).width, 740);
+    await dragHandle(tester, 300);
+    expect(tester.getSize(inlineImage()).width, 700);
     expect(tester.getSize(columnBox('middle text')).width, 732);
-    expect(state.assetWidths[imageId], 740);
+    expect(state.assetWidths[imageId], 700);
     await tester.runAsync(() async {
-      expect(await db.getSetting('${AppDb.assetWidthPrefix}$imageId'), '740');
+      expect(await db.getSetting('${AppDb.assetWidthPrefix}$imageId'), '700');
     });
 
     final state2 = AppState(db);
@@ -140,15 +140,15 @@ void main() {
         await tester.pump();
       }
     });
-    expect(state2.assetWidths[imageId], 740);
-    expect(tester.getSize(inlineImage()).width, 740);
+    expect(state2.assetWidths[imageId], 700);
+    expect(tester.getSize(inlineImage()).width, 700);
   });
 
   testWidgets('drag left clamps at 320 and window shrink clamps display only',
       (tester) async {
     final (_, state, _, imageId) = await seed(tester);
-    await dragHandle(tester, 340);
-    expect(state.assetWidths[imageId], 740);
+    await dragHandle(tester, 300);
+    expect(state.assetWidths[imageId], 700);
 
     await dragHandle(tester, -1000);
     expect(state.assetWidths[imageId], 320);
@@ -159,8 +159,7 @@ void main() {
     tester.view.physicalSize = const Size(1000, 900);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final shrunkAvail =
-        tester.getSize(find.byType(MarkdownView)).width - 48;
+    final shrunkAvail = tester.getSize(find.byType(MarkdownView)).width;
     expect(shrunkAvail, lessThan(740));
     expect(tester.getSize(inlineImage()).width, shrunkAvail);
     expect(state.assetWidths[imageId], 740);

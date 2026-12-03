@@ -721,6 +721,7 @@ class AppState extends ChangeNotifier {
     if (plain == note.content) {
       return note;
     }
+    unawaited(vault.warmNoteAssets(noteId));
     return note.copyWith(content: plain);
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfx/pdfx.dart';
 
+import '../data/app_log.dart';
 import '../data/attachment_store.dart';
 import 'pdf_collapse.dart';
 import 'theme.dart';
@@ -47,8 +48,11 @@ class _PdfInlineState extends State<PdfInline> {
     final seq = ++_loadSeq;
     _loading = true;
     _passWidth = width;
+    final sw = Stopwatch()..start();
     try {
       final bytes = await widget.store.read(widget.id);
+      AppLog.write(
+          'pdfinline read, ms: ${sw.elapsedMilliseconds}, bytes: ${bytes?.length}');
       if (!mounted || seq != _loadSeq) {
         return;
       }
@@ -107,7 +111,10 @@ class _PdfInlineState extends State<PdfInline> {
         }
       }
       await doc.close();
+      AppLog.write(
+          'pdfinline done, ms: ${sw.elapsedMilliseconds}, pages: $count, width: ${width.round()}');
     } catch (_) {
+      AppLog.write('pdfinline fail, ms: ${sw.elapsedMilliseconds}');
       if (mounted && seq == _loadSeq) {
         setState(() {
           if (_pages.every((p) => p == null)) {

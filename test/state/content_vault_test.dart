@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/attachment_store.dart';
 import 'package:onenote/data/content_cipher.dart';
+import 'package:onenote/data/password_lock.dart';
 import 'package:onenote/state/app_state.dart';
+import 'package:onenote/state/content_vault.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -236,6 +238,63 @@ void main() {
     expect(await state.attachments!.keyFileOf(encKey).exists(), isTrue);
     expect(await state.attachmentsFor(note.id)!.read(sha), bytes);
     expect(stored.assetRefs, contains(encKey));
+  });
+
+  test('解密结果入内存缓存, 加密份删除后仍秒读', () async {
+    final nb = await db.createNotebook('lock');
+    final bytes = Uint8List.fromList(List.generate(64, (i) => i));
+    final sha = await state.attachments!.save(bytes, 'pic.png');
+    final note = await seed(
+        nb, 'n', AttachmentStore.imageMarkdown(sha, 'pic.png'));
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    final encKey = '${AttachmentStore.encPrefix}notebook_${nb.id}/$sha';
+    final scoped = state.attachmentsFor(note.id)!;
+    expect(await scoped.read(sha), bytes);
+    expect(state.vault.isAssetCached(encKey), isTrue);
+    await state.attachments!.keyFileOf(encKey).delete();
+    expect(await scoped.read(sha), bytes);
+  });
+
+  test('打开加密笔记后台预解密附件', () async {
+    final nb = await db.createNotebook('lock');
+    final bytes = Uint8List.fromList(List.generate(64, (i) => i));
+    final sha = await state.attachments!.save(bytes, 'pic.png');
+    final note = await seed(
+        nb, 'n', AttachmentStore.imageMarkdown(sha, 'pic.png'));
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    final encKey = '${AttachmentStore.encPrefix}notebook_${nb.id}/$sha';
+    expect(state.vault.isAssetCached(encKey), isFalse);
+    await state.noteForView(note.id);
+    for (var i = 0;
+        i < 100 && !state.vault.isAssetCached(encKey);
+        i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(state.vault.isAssetCached(encKey), isTrue);
+    await state.attachments!.keyFileOf(encKey).delete();
+    expect(await state.attachmentsFor(note.id)!.read(sha), bytes);
+  });
+
+  test('缓存超上限按最旧淘汰', () async {
+    final nb = await db.createNotebook('lock');
+    final store = state.attachments!;
+    final a = await store.save(Uint8List.fromList(List.generate(64, (i) => i)), 'a.png');
+    final b = await store.save(Uint8List.fromList(List.generate(64, (i) => i + 1)), 'b.png');
+    final note = await seed(nb, 'n',
+        '${AttachmentStore.imageMarkdown(a, 'a.png')}\n${AttachmentStore.imageMarkdown(b, 'b.png')}');
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    final small = ContentVault(db,
+        attachments: () => store, plainAssetCacheMaxBytes: 100);
+    await small.remember('notebook:${nb.id}', 'nb-pass',
+        PasswordLock.parse((await db.findNotebook(nb.id))!.lock!)!);
+    final scoped = ScopedAttachments(small, note.id, store);
+    await scoped.read(a);
+    await scoped.read(b);
+    expect(small.isAssetCached('${AttachmentStore.encPrefix}notebook_${nb.id}/$a'), isFalse);
+    expect(small.isAssetCached('${AttachmentStore.encPrefix}notebook_${nb.id}/$b'), isTrue);
   });
 
   test('回收站笔记随锁域加密, 解锁后可见', () async {

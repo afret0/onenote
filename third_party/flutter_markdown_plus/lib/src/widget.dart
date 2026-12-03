@@ -238,6 +238,8 @@ abstract class MarkdownWidget extends StatefulWidget {
     this.gutter = 0,
     this.columnWidth,
     this.wideBlockPredicate,
+    this.blockTextAlign,
+    this.blockTextAlignRevision,
   });
 
   /// The Markdown to display.
@@ -380,6 +382,10 @@ abstract class MarkdownWidget extends StatefulWidget {
 
   final bool Function(md.Element element)? wideBlockPredicate;
 
+  final TextAlign? Function(md.Element element)? blockTextAlign;
+
+  final Object? blockTextAlignRevision;
+
   /// Subclasses should override this function to display the given children,
   /// which are the parsed representation of [data].
   @protected
@@ -434,6 +440,11 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
     return _paragraphKeys[ordinal];
   }
 
+  final Map<String, GlobalKey> _assetKeys = <String, GlobalKey>{};
+
+  @override
+  GlobalKey assetKey(String id) => _assetKeys.putIfAbsent(id, GlobalKey.new);
+
   @override
   void didChangeDependencies() {
     final MarkdownStyleSheet merged =
@@ -462,7 +473,8 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
             widget.linkMouseCursor != oldWidget.linkMouseCursor) ||
         widget.gutter != oldWidget.gutter ||
         widget.columnWidth != oldWidget.columnWidth ||
-        widget.wideBlockPredicate != oldWidget.wideBlockPredicate) {
+        widget.wideBlockPredicate != oldWidget.wideBlockPredicate ||
+        widget.blockTextAlignRevision != oldWidget.blockTextAlignRevision) {
       _parseMarkdown();
     }
   }
@@ -531,6 +543,7 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
       gutter: widget.gutter,
       columnWidth: widget.columnWidth,
       wideBlockPredicate: widget.wideBlockPredicate,
+      blockTextAlign: widget.blockTextAlign,
     );
 
     _children = builder.build(astNodes);
@@ -633,6 +646,8 @@ class MarkdownBody extends MarkdownWidget {
     super.gutter,
     super.columnWidth,
     super.wideBlockPredicate,
+    super.blockTextAlign,
+    super.blockTextAlignRevision,
   });
 
   /// If [shrinkWrap] is `true`, [MarkdownBody] will take the minimum height

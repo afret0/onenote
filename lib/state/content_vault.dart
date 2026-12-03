@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import '../data/app_db.dart';
 import '../data/attachment_store.dart';
@@ -7,12 +8,19 @@ import '../data/content_cipher.dart';
 import '../data/password_lock.dart';
 
 class ContentVault {
-  ContentVault(this.db, {AttachmentStore? Function()? attachments})
-      : _attachments = attachments ?? (() => null);
+  ContentVault(this.db,
+      {AttachmentStore? Function()? attachments,
+      int plainAssetCacheMaxBytes = 32 * 1024 * 1024})
+      : _attachments = attachments ?? (() => null),
+        _cacheMax = plainAssetCacheMaxBytes;
 
   final AppDb db;
   final AttachmentStore? Function() _attachments;
   final Map<String, List<Uint8List>> _keys = {};
+  final int _cacheMax;
+  final Map<String, Uint8List> _plainAssets = {};
+  int _plainAssetBytes = 0;
+  final Set<String> _warming = {};
 
   bool hasKey(String scope) => (_keys[scope] ?? const []).isNotEmpty;
 
@@ -142,6 +150,7 @@ class ContentVault {
   }
 
   Future<bool> unsealNote(String noteId) async {
+    _dropAssetCache('note:$noteId');
     final note = await db.findNote(noteId);
     if (note == null) {
       return false;
@@ -321,6 +330,7 @@ class ContentVault {
   }
 
   Future<void> unsealScope(String scope) async {
+    _dropAssetCache(scope);
     var unsealed = 0;
     for (final note in await db.listAllNotes()) {
       if (ContentCipher.scopeOf(note.content) != scope) {
@@ -459,6 +469,86 @@ class ContentVault {
     return null;
   }
 
+  @visibleForTesting
+  bool isAssetCached(String key) => _plainAssets.containsKey(key);
+
+  Uint8List? _cachedAsset(String key) {
+    final bytes = _plainAssets.remove(key);
+    if (bytes == null) {
+      return null;
+    }
+    _plainAssets[key] = bytes;
+    return bytes;
+  }
+
+  void _putAsset(String key, Uint8List bytes) {
+    if (bytes.length > _cacheMax) {
+      return;
+    }
+    final old = _plainAssets.remove(key);
+    if (old != null) {
+      _plainAssetBytes -= old.length;
+    }
+    _plainAssets[key] = bytes;
+    _plainAssetBytes += bytes.length;
+    while (_plainAssetBytes > _cacheMax && _plainAssets.isNotEmpty) {
+      final oldest = _plainAssets.keys.first;
+      _plainAssetBytes -= _plainAssets.remove(oldest)!.length;
+    }
+  }
+
+  void _dropAssetCache(String scope) {
+    final prefix =
+        '${AttachmentStore.encPrefix}${ContentCipher.scopeDir(scope)}/';
+    for (final key
+        in _plainAssets.keys.where((k) => k.startsWith(prefix)).toList()) {
+      _plainAssetBytes -= _plainAssets.remove(key)!.length;
+    }
+  }
+
+  Future<void> warmNoteAssets(String noteId) async {
+    if (!_warming.add(noteId)) {
+      return;
+    }
+    var warmed = 0;
+    final sw = Stopwatch()..start();
+    try {
+      final store = _attachments();
+      if (store == null) {
+        return;
+      }
+      final note = await db.findNote(noteId);
+      if (note == null) {
+        return;
+      }
+      for (final assetKey in AppDb.assetKeysOf(note.content, note.assetRefs)) {
+        if (!assetKey.startsWith(AttachmentStore.encPrefix) ||
+            _plainAssets.containsKey(assetKey)) {
+          continue;
+        }
+        final scope = _scopeOfKey(assetKey);
+        if (scope == null || !hasKey(scope)) {
+          continue;
+        }
+        final sealed = await store.readKey(assetKey);
+        if (sealed == null) {
+          continue;
+        }
+        final bytes = await _decryptBytesAny(scope, sealed);
+        if (bytes != null) {
+          _putAsset(assetKey, bytes);
+          warmed++;
+        }
+      }
+    } finally {
+      _warming.remove(noteId);
+    }
+    if (warmed > 0) {
+      developer.log(
+          'done, 加密附件已预解密入内存缓存, noteId: $noteId, warmed: $warmed, ms: ${sw.elapsedMilliseconds}');
+    }
+  }
+
   Future<Uint8List?> readAsset(String noteId, String sha) async {
     final store = _attachments();
     if (store == null) {
@@ -473,12 +563,17 @@ class ContentVault {
         if (!assetKey.endsWith('/$sha')) {
           continue;
         }
+        final cached = _cachedAsset(assetKey);
+        if (cached != null) {
+          return cached;
+        }
         final scope = _scopeOfKey(assetKey);
         final sealed = await store.readKey(assetKey);
         final bytes = sealed == null || scope == null
             ? null
             : await _decryptBytesAny(scope, sealed);
         if (bytes != null) {
+          _putAsset(assetKey, bytes);
           return bytes;
         }
       }
