@@ -73,6 +73,33 @@ class ContentVault {
     return ContentCipher.encrypt(plain, scope, key);
   }
 
+  Future<String> sealContentAsync(String plain, String scope) async {
+    final key = _newestKey(scope);
+    if (key == null) {
+      throw ContentCipherException('no cached key for scope $scope');
+    }
+    return ContentCipher.encryptAsync(plain, scope, key);
+  }
+
+  Future<String?> plainOfAsync(String content) async {
+    if (!ContentCipher.isEncrypted(content)) {
+      return content;
+    }
+    final scope = ContentCipher.scopeOf(content);
+    final keys = scope == null ? null : _keys[scope];
+    if (keys == null) {
+      return null;
+    }
+    for (final key in keys.reversed) {
+      try {
+        return await ContentCipher.decryptAsync(content, key);
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
   Future<String?> activeScopeFor(String noteId) async {
     final note = await db.findNote(noteId);
     if (note == null) {
@@ -124,14 +151,14 @@ class ContentVault {
         versions.every((v) => !ContentCipher.isEncrypted(v.content))) {
       return true;
     }
-    final plain = plainOf(note.content);
+    final plain = await plainOfAsync(note.content);
     if (plain == null) {
       developer.log('fail, 密钥缺失无法解密笔记保留原密文, noteId: $noteId');
       return false;
     }
     final plains = <String, String>{};
     for (final version in versions) {
-      final vPlain = plainOf(version.content);
+      final vPlain = await plainOfAsync(version.content);
       if (vPlain == null) {
         developer.log(
             'fail, 密钥缺失无法解密历史版本保留原密文, noteId: $noteId, versionId: ${version.id}');
@@ -173,7 +200,7 @@ class ContentVault {
       final sealed = await store.readKey(assetKey);
       final plain = sealed == null || scope == null
           ? null
-          : _decryptBytesAny(scope, sealed);
+          : await _decryptBytesAny(scope, sealed);
       if (plain == null) {
         developer.log('fail, 密钥缺失无法还原明文附件, assetKey: $assetKey');
         continue;
@@ -201,7 +228,9 @@ class ContentVault {
         final refs = AttachmentStore.referencedIds(note.content);
         affected.addAll(refs);
         await ensureEncryptedAssets(scope, refs);
-        await db.rewriteNoteContent(note.id, sealContent(note.content, scope),
+        await db.rewriteNoteContent(
+            note.id,
+            await sealContentAsync(note.content, scope),
             AppDb.encodeAssetKeys(_encKeys(scope, refs)));
         sealedNotes++;
       }
@@ -214,7 +243,7 @@ class ContentVault {
         await ensureEncryptedAssets(scope, refs);
         await db.rewriteVersionContent(
             version.id,
-            sealContent(version.content, scope),
+            await sealContentAsync(version.content, scope),
             AppDb.encodeAssetKeys(_encKeys(scope, refs)));
         sealedVersions++;
       }
@@ -243,25 +272,27 @@ class ContentVault {
       if (ContentCipher.scopeOf(note.content) != scope) {
         continue;
       }
-      final plain = plainOf(note.content);
+      final plain = await plainOfAsync(note.content);
       if (plain == null) {
         developer.log('fail, 旧密钥缺失无法换密重加密保留原密文, noteId: ${note.id}, scope: $scope');
         continue;
       }
-      await db.rewriteNoteContent(
-          note.id, ContentCipher.encrypt(plain, scope, key), note.assetRefs);
+      await db.rewriteNoteContent(note.id,
+          await ContentCipher.encryptAsync(plain, scope, key), note.assetRefs);
       resealed++;
     }
     for (final version in await db.allVersions()) {
       if (ContentCipher.scopeOf(version.content) != scope) {
         continue;
       }
-      final plain = plainOf(version.content);
+      final plain = await plainOfAsync(version.content);
       if (plain == null) {
         continue;
       }
-      await db.rewriteVersionContent(version.id,
-          ContentCipher.encrypt(plain, scope, key), version.assetRefs);
+      await db.rewriteVersionContent(
+          version.id,
+          await ContentCipher.encryptAsync(plain, scope, key),
+          version.assetRefs);
       resealed++;
     }
     final store = _attachments();
@@ -275,13 +306,14 @@ class ContentVault {
         if (sealed == null) {
           continue;
         }
-        final plain = _decryptBytesAny(scope, sealed);
+        final plain = await _decryptBytesAny(scope, sealed);
         if (plain == null) {
           developer.log('fail, 旧密钥缺失无法换密重加密附件保留原密文, assetKey: $assetKey');
           continue;
         }
         await store.saveRaw(
-            assetKey, ContentCipher.encryptBytes(plain, key),
+            assetKey,
+            await ContentCipher.encryptBytesAsync(plain, key),
             await store.nameOfKey(assetKey) ?? '');
       }
     }
@@ -294,7 +326,7 @@ class ContentVault {
       if (ContentCipher.scopeOf(note.content) != scope) {
         continue;
       }
-      final plain = plainOf(note.content);
+      final plain = await plainOfAsync(note.content);
       if (plain == null) {
         developer.log('fail, 密钥缺失无法解密保留原密文, noteId: ${note.id}, scope: $scope');
         continue;
@@ -309,7 +341,7 @@ class ContentVault {
       if (ContentCipher.scopeOf(version.content) != scope) {
         continue;
       }
-      final plain = plainOf(version.content);
+      final plain = await plainOfAsync(version.content);
       if (plain == null) {
         continue;
       }
@@ -328,7 +360,8 @@ class ContentVault {
         }
         final sealed = await store.readKey(assetKey);
         final sha = assetKey.split('/').last;
-        final plain = sealed == null ? null : _decryptBytesAny(scope, sealed);
+        final plain =
+            sealed == null ? null : await _decryptBytesAny(scope, sealed);
         if (plain == null) {
           developer.log('fail, 密钥缺失无法还原明文附件, assetKey: $assetKey');
           continue;
@@ -366,7 +399,8 @@ class ContentVault {
       final name = await store.nameOf(sha) ??
           await store.nameOfKey(assetKey) ??
           sha;
-      await store.saveRaw(assetKey, ContentCipher.encryptBytes(plain, key), name);
+      await store.saveRaw(
+          assetKey, await ContentCipher.encryptBytesAsync(plain, key), name);
       developer.log('done, 附件加密副本已生成, assetKey: $assetKey, size: ${plain.length}');
     }
   }
@@ -389,7 +423,7 @@ class ContentVault {
       final sealed = await store.readKey(assetKey);
       final bytes = sealed == null || scope == null
           ? null
-          : _decryptBytesAny(scope, sealed);
+          : await _decryptBytesAny(scope, sealed);
       if (bytes != null) {
         return bytes;
       }
@@ -410,14 +444,14 @@ class ContentVault {
     return '${dir.substring(0, split)}:${dir.substring(split + 1)}';
   }
 
-  Uint8List? _decryptBytesAny(String scope, Uint8List sealed) {
+  Future<Uint8List?> _decryptBytesAny(String scope, Uint8List sealed) async {
     final keys = _keys[scope];
     if (keys == null) {
       return null;
     }
     for (final key in keys.reversed) {
       try {
-        return ContentCipher.decryptBytes(sealed, key);
+        return await ContentCipher.decryptBytesAsync(sealed, key);
       } catch (_) {
         continue;
       }
@@ -443,7 +477,7 @@ class ContentVault {
         final sealed = await store.readKey(assetKey);
         final bytes = sealed == null || scope == null
             ? null
-            : _decryptBytesAny(scope, sealed);
+            : await _decryptBytesAny(scope, sealed);
         if (bytes != null) {
           return bytes;
         }
@@ -482,7 +516,7 @@ class ContentVault {
     }
     await ensureEncryptedAssets(
         scope, AttachmentStore.referencedIds(plain));
-    return sealContent(plain, scope);
+    return sealContentAsync(plain, scope);
   }
 }
 

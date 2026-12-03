@@ -50,6 +50,29 @@ void main() {
         throwsA(isA<ContentCipherException>()));
   });
 
+  test('异步变体大小载荷往返一致且错误密钥拒绝', () async {
+    const scope = 'notebook:nb-async';
+    final big = '字' * 40000;
+    final bigSealed = await ContentCipher.encryptAsync(big, scope, key);
+    expect(ContentCipher.scopeOf(bigSealed), scope);
+    expect(await ContentCipher.decryptAsync(bigSealed, key), big);
+    final smallSealed =
+        await ContentCipher.encryptAsync('small', 'note:n1', key);
+    expect(await ContentCipher.decryptAsync(smallSealed, key), 'small');
+    final bytes = Uint8List(40000);
+    final sealedBytes = await ContentCipher.encryptBytesAsync(bytes, key);
+    expect(await ContentCipher.decryptBytesAsync(sealedBytes, key), bytes);
+    final smallBytes = await ContentCipher.encryptBytesAsync(
+        Uint8List.fromList([1, 2, 3]), key);
+    expect(await ContentCipher.decryptBytesAsync(smallBytes, key), [1, 2, 3]);
+    final wrong = ContentCipher.deriveKey('wrong', saltB64);
+    expect(() async => await ContentCipher.decryptAsync(bigSealed, wrong),
+        throwsA(isA<ContentCipherException>()));
+    expect(
+        () async => await ContentCipher.decryptBytesAsync(sealedBytes, wrong),
+        throwsA(isA<ContentCipherException>()));
+  });
+
   test('同一明文两次加密信封不同(随机 nonce)', () {
     final a = ContentCipher.encrypt('same', 'note:n1', key);
     final b = ContentCipher.encrypt('same', 'note:n1', key);

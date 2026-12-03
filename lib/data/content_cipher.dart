@@ -57,11 +57,45 @@ class ContentCipher {
     return out;
   }
 
+  static const _isolateThresholdBytes = 32 * 1024;
+
+  static bool get _useIsolate =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
   static Future<Uint8List> deriveKeyAsync(String password, String saltB64) {
-    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) {
+    if (!_useIsolate) {
       return Future.value(deriveKey(password, saltB64));
     }
     return Isolate.run(() => deriveKey(password, saltB64));
+  }
+
+  static Future<String> encryptAsync(
+      String plain, String scope, Uint8List key) {
+    if (!_useIsolate || plain.length < _isolateThresholdBytes) {
+      return Future.value(encrypt(plain, scope, key));
+    }
+    return Isolate.run(() => encrypt(plain, scope, key));
+  }
+
+  static Future<String> decryptAsync(String envelope, Uint8List key) {
+    if (!_useIsolate || envelope.length < _isolateThresholdBytes) {
+      return Future.value(decrypt(envelope, key));
+    }
+    return Isolate.run(() => decrypt(envelope, key));
+  }
+
+  static Future<Uint8List> encryptBytesAsync(Uint8List plain, Uint8List key) {
+    if (!_useIsolate || plain.length < _isolateThresholdBytes) {
+      return Future.value(encryptBytes(plain, key));
+    }
+    return Isolate.run(() => encryptBytes(plain, key));
+  }
+
+  static Future<Uint8List> decryptBytesAsync(Uint8List sealed, Uint8List key) {
+    if (!_useIsolate || sealed.length < _isolateThresholdBytes) {
+      return Future.value(decryptBytes(sealed, key));
+    }
+    return Isolate.run(() => decryptBytes(sealed, key));
   }
 
   static String encrypt(String plain, String scope, Uint8List key) {

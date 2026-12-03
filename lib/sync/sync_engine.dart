@@ -763,9 +763,9 @@ class SyncEngine extends ChangeNotifier {
       if (ContentCipher.isEncrypted(baseText) ||
           ContentCipher.isEncrypted(localText) ||
           ContentCipher.isEncrypted(remoteText)) {
-        final basePlain = vault?.plainOf(baseText);
-        final localPlain = vault?.plainOf(localText);
-        final remotePlain = vault?.plainOf(remoteText);
+        final basePlain = await vault?.plainOfAsync(baseText);
+        final localPlain = await vault?.plainOfAsync(localText);
+        final remotePlain = await vault?.plainOfAsync(remoteText);
         if (basePlain == null || localPlain == null || remotePlain == null) {
           await db.setConflict(entry.id, {
             'remoteMeta': remoteMeta,
@@ -799,7 +799,7 @@ class SyncEngine extends ChangeNotifier {
             vault!.hasKey(mergeScope)) {
           await vault!.ensureEncryptedAssets(
               mergeScope, AttachmentStore.referencedIds(merged));
-          merged = vault!.sealContent(merged, mergeScope);
+          merged = await vault!.sealContentAsync(merged, mergeScope);
           mergedRefs = vault!.assetKeysFor(mergeScope, merge.autoMerged);
         }
         await _downloadAssets(store, remote, entry.assets);
@@ -1270,11 +1270,11 @@ class SyncEngine extends ChangeNotifier {
     return _PushResult(raw: raw, etag: etag);
   }
 
-  String? _plainForMerge(String text) {
+  Future<String?> _plainForMerge(String text) async {
     if (!ContentCipher.isEncrypted(text)) {
       return text;
     }
-    return vault?.plainOf(text);
+    return vault?.plainOfAsync(text);
   }
 
   Future<void> resolveConflict(String noteId, List<bool> pickLocal) async {
@@ -1288,9 +1288,9 @@ class SyncEngine extends ChangeNotifier {
       final segment = raw as Map<String, dynamic>;
       if (segment['conflict'] == true) {
         final localPlain =
-            _plainForMerge(segment['local'] as String? ?? '');
+            await _plainForMerge(segment['local'] as String? ?? '');
         final remotePlain =
-            _plainForMerge(segment['remote'] as String? ?? '');
+            await _plainForMerge(segment['remote'] as String? ?? '');
         if (localPlain == null || remotePlain == null) {
           developer.log(
               'skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
@@ -1299,7 +1299,7 @@ class SyncEngine extends ChangeNotifier {
         segments.add(Diff3Segment.conflict(localPlain, remotePlain));
       } else {
         final stablePlain =
-            _plainForMerge(segment['text'] as String? ?? '');
+            await _plainForMerge(segment['text'] as String? ?? '');
         if (stablePlain == null) {
           developer.log(
               'skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
@@ -1336,7 +1336,7 @@ class SyncEngine extends ChangeNotifier {
     if (scope != null && vault != null && vault!.hasKey(scope)) {
       await vault!
           .ensureEncryptedAssets(scope, AttachmentStore.referencedIds(merged));
-      stored = vault!.sealContent(merged, scope);
+      stored = await vault!.sealContentAsync(merged, scope);
       storedRefs = vault!.assetKeysFor(scope, merged);
     }
     await db.saveNote(noteId, note.title, stored,

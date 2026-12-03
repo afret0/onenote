@@ -1082,7 +1082,8 @@ class AppState extends ChangeNotifier {
   Future<bool> saveNote(String id, String title, String content,
       {bool coalesce = true}) async {
     final before = await db.getNote(id);
-    final beforePlain = vault.plainOf(before.content) ?? before.content;
+    final beforePlain =
+        await vault.plainOfAsync(before.content) ?? before.content;
     final base = await db.syncBaseContent(id);
     await _pullBeforeWrite('saveNote');
     final current = await db.findNote(id);
@@ -1096,7 +1097,7 @@ class AppState extends ChangeNotifier {
       if (scope != null && vault.hasKey(scope)) {
         await vault.ensureEncryptedAssets(
             scope, AttachmentStore.referencedIds(content));
-        revived = vault.sealContent(content, scope);
+        revived = await vault.sealContentAsync(content, scope);
         refs = vault.assetKeysFor(scope, content);
       } else if (scope != null) {
         developer.log('skip, 无密钥复活暂存明文待解锁后迁移, noteId: $id, scope: $scope');
@@ -1110,14 +1111,14 @@ class AppState extends ChangeNotifier {
       return true;
     }
     final nextTitle = title == before.title ? current.title : title;
-    final currentPlain = vault.plainOf(current.content);
+    final currentPlain = await vault.plainOfAsync(current.content);
     var nextContent = content;
     List<Map<String, dynamic>>? conflictSegments;
     if (content == beforePlain) {
       nextContent = current.content;
     } else if (current.content != before.content) {
       final basePlain =
-          base == null ? beforePlain : vault.plainOf(base.content);
+          base == null ? beforePlain : await vault.plainOfAsync(base.content);
       if (currentPlain == null || basePlain == null) {
         developer.log(
             'hit, 加密内容缺密钥无法三方合并保留两份待解锁裁决, noteId: $id');
@@ -1163,7 +1164,7 @@ class AppState extends ChangeNotifier {
         vault.hasKey(scope)) {
       await vault.ensureEncryptedAssets(
           scope, AttachmentStore.referencedIds(nextContent));
-      stored = vault.sealContent(nextContent, scope);
+      stored = await vault.sealContentAsync(nextContent, scope);
       storedRefs = vault.assetKeysFor(scope, nextContent);
     } else if (localChanged &&
         scope != null &&

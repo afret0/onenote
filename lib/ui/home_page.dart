@@ -387,8 +387,37 @@ class _HomePageState extends State<HomePage> {
         return;
       }
     }
-    final moved =
-        await state.moveNotesToNotebook(request.noteIds, request.notebookId);
+    final navigator = Navigator.of(context);
+    final progressRoute = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.5)),
+              const SizedBox(width: 16),
+              const Text('正在移动…'),
+            ],
+          ),
+        ),
+      ),
+    );
+    navigator.push(progressRoute);
+    final int moved;
+    try {
+      moved =
+          await state.moveNotesToNotebook(request.noteIds, request.notebookId);
+    } finally {
+      if (progressRoute.isActive) {
+        navigator.removeRoute(progressRoute);
+      }
+    }
     if (!mounted) {
       return;
     }
