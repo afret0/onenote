@@ -80,6 +80,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     state.onAppLocking = _flushOpenEdits;
     state.onClipSaved = _onClipSaved;
+    state.menuCommandHandler = _handleMenuCommand;
     state.addListener(_refreshSearchHits);
     HardwareKeyboard.instance.addHandler(_renewAppLeaseOnKey);
     GestureBinding.instance.pointerRouter
@@ -120,6 +121,9 @@ class _HomePageState extends State<HomePage> {
     if (state.onClipSaved == _onClipSaved) {
       state.onClipSaved = null;
     }
+    if (state.menuCommandHandler == _handleMenuCommand) {
+      state.menuCommandHandler = null;
+    }
     state.removeListener(_refreshSearchHits);
     _searchController.dispose();
     _searchFocus.dispose();
@@ -130,6 +134,29 @@ class _HomePageState extends State<HomePage> {
   void _snack(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _handleMenuCommand(String command) async {
+    switch (command) {
+      case 'settings':
+        await _openSettings();
+      case 'newNote':
+        await _newNote();
+      case 'newNotebook':
+        await _newNotebook();
+      case 'sync':
+        await _manualSync();
+      case 'find':
+        await _activateSearch();
+      case 'toggleSidebar':
+        if (MediaQuery.sizeOf(context).width >= 900) {
+          await state.toggleSidebarHidden();
+        } else {
+          developer.log('skip, 窄屏无固定侧栏忽略切换命令, command: $command');
+        }
+      default:
+        developer.log('skip, 未知菜单命令, command: $command');
+    }
   }
 
   Future<void> _newNotebook() async {
@@ -158,6 +185,7 @@ class _HomePageState extends State<HomePage> {
         const PopupMenuItem(value: 'search', child: Text('搜索')),
         if (locked)
           const PopupMenuItem(value: 'unlock', child: Text('输入密码解锁')),
+        const PopupMenuDivider(),
         PopupMenuItem(
             value: 'up',
             enabled: !locked && index > 0,
@@ -175,11 +203,13 @@ class _HomePageState extends State<HomePage> {
             value: 'color',
             enabled: !locked,
             child: const Text('自定义背景色')),
+        const PopupMenuDivider(),
         PopupMenuItem(
             value: 'password',
             child: Text(hasPassword ? '修改密码' : '设置密码')),
         if (hasPassword)
           const PopupMenuItem(value: 'removePassword', child: Text('移除密码')),
+        const PopupMenuDivider(),
         PopupMenuItem(
             value: 'delete',
             enabled: !locked,
@@ -441,16 +471,20 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _trashFromList(Note note) async {
-    final days = await state.db.retentionDays(AppDb.trashRetentionKey);
+    final title = noteDisplayTitle(note);
+    await state.trashNote(note.id);
     if (!mounted) {
       return;
     }
-    final ok = await confirm(context,
-        title: '移入回收站',
-        message: '「${noteDisplayTitle(note)}」将保留 $days 天，可随时恢复。');
-    if (ok) {
-      await state.trashNote(note.id);
-    }
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text('已移入回收站「$title」'),
+      action: SnackBarAction(
+        label: '撤销',
+        onPressed: () => state.restoreNote(note.id),
+      ),
+    ));
   }
 
   Future<void> _activateSearch() async {
@@ -673,13 +707,13 @@ class _HomePageState extends State<HomePage> {
           body: _withBackground(SafeArea(
             child: Row(
               children: [
-                if (isWide)
+                if (isWide && !state.sidebarHidden)
                   SizedBox(
                       width: panes.$1,
                       child: _paneFill(
                           _sidebar(compact: false),
                           state.bgScope == AppState.bgScopeEmpty)),
-                if (isWide)
+                if (isWide && !state.sidebarHidden)
                   _PaneDivider(
                     key: const Key('paneDivider:sidebar'),
                     onDelta: (delta) => state.updateSidebarWidth(
@@ -817,6 +851,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   (double, double) _paneWidths(double windowWidth) {
+    if (state.sidebarHidden) {
+      final available =
+          windowWidth - _PaneDivider.hitWidth - AppState.contentMinWidth;
+      final list = state.listWidth.clamp(
+        AppState.listMinWidth,
+        math.min(AppState.listMaxWidth, available),
+      );
+      return (0.0, list.toDouble());
+    }
     final available =
         windowWidth - _PaneDivider.hitWidth * 2 - AppState.contentMinWidth;
     final sidebar = state.sidebarWidth.clamp(
@@ -836,19 +879,23 @@ class _HomePageState extends State<HomePage> {
     return SizedBox(
       width: 28,
       height: 28,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        iconSize: 18,
-        tooltip: hasError ? '同步失败：${engine.lastError}' : '立即同步',
-        onPressed: engine.syncing ? null : _manualSync,
-        icon: engine.syncing
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(Icons.sync,
-                color: hasError ? inkOf(context).danger : null),
+      child: Semantics(
+        container: true,
+        button: true,
+        label: hasError ? '同步失败，点击重试' : '立即同步',
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 18,
+          onPressed: engine.syncing ? null : _manualSync,
+          icon: engine.syncing
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(hasError ? Icons.sync_problem : Icons.sync,
+                  color: hasError ? inkOf(context).danger : null),
+        ),
       ),
     );
   }
@@ -890,17 +937,33 @@ class _HomePageState extends State<HomePage> {
               SizedBox(
                 width: 28,
                 height: 28,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  iconSize: 18,
-                  onPressed: _openSettings,
-                  icon: const Icon(Icons.tune),
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label: '设置',
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    onPressed: _openSettings,
+                    icon: const Icon(Icons.tune),
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        if (state.sync.lastSyncAt != null)
+        if (state.sync.lastError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
+            child: Text(
+              '同步失败，点击同步重试',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: inkOf(context).danger),
+            ),
+          )
+        else if (state.sync.lastSyncAt != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
             child: Text(
@@ -938,11 +1001,16 @@ class _HomePageState extends State<HomePage> {
                     SizedBox(
                       width: 28,
                       height: 28,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        iconSize: 16,
-                        onPressed: _newNotebook,
-                        icon: const Icon(Icons.add),
+                      child: Semantics(
+                        container: true,
+                        button: true,
+                        label: '新建笔记本',
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          iconSize: 16,
+                          onPressed: _newNotebook,
+                          icon: const Icon(Icons.add),
+                        ),
                       ),
                     ),
                   ],
@@ -1039,39 +1107,65 @@ class _HomePageState extends State<HomePage> {
           child: Row(
             children: [
               if (!dense && MediaQuery.sizeOf(context).width < 900)
-                IconButton(
-                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                  icon: const Icon(Icons.menu),
+                Semantics(
+                  container: true,
+                  button: true,
+                  label: '打开侧栏',
+                  child: IconButton(
+                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                    icon: const Icon(Icons.menu),
+                  ),
                 ),
+              if (dense) ...[
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Semantics(
+                    container: true,
+                    button: true,
+                    label: state.sidebarHidden ? '显示侧栏' : '隐藏侧栏',
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      iconSize: 18,
+                      onPressed: state.toggleSidebarHidden,
+                      icon: Icon(state.sidebarHidden
+                          ? Icons.view_sidebar
+                          : Icons.view_sidebar_outlined),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: spaceSm),
+              ],
               Expanded(
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    TextField(
-                      controller: _searchController,
-                      focusNode: _searchFocus,
-                      onChanged: _searchChanged,
-                      decoration: InputDecoration(
-                        prefixIcon: searching
-                            ? Icon(Icons.search, color: t.inkFaint, size: 20)
-                            : null,
-                        suffixIcon: searching
-                            ? IconButton(
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) => TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    onChanged: _searchChanged,
+                    decoration: InputDecoration(
+                      hintText: state.searchScope.isEmpty
+                          ? '搜索全部笔记'
+                          : '搜索 ${state.searchScope.length} 本笔记本',
+                      prefixIcon:
+                          Icon(Icons.search, color: t.inkFaint, size: 20),
+                      suffixIcon: value.text.isEmpty
+                          ? null
+                          : Semantics(
+                              container: true,
+                              button: true,
+                              label: '清除搜索',
+                              child: IconButton(
                                 onPressed: () {
                                   _searchSeq++;
                                   _searchController.clear();
                                   setState(() => _searchHits = null);
                                 },
                                 icon: const Icon(Icons.close, size: 18),
-                              )
-                            : null,
-                      ),
+                              ),
+                            ),
                     ),
-                    if (!searching)
-                      IgnorePointer(
-                        child: Icon(Icons.search, color: t.inkFaint, size: 20),
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ],

@@ -567,6 +567,59 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  String _themeModeLabel() {
+    switch (state.themeMode) {
+      case AppState.themeModeSystem:
+        return '跟随系统';
+      case AppState.themeModeLight:
+        return '浅色';
+      default:
+        return '深色';
+    }
+  }
+
+  Future<void> _pickThemeMode() async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('外观模式'),
+        children: [
+          for (final option in const [
+            (AppState.themeModeSystem, '跟随系统', '随系统外观自动切换深浅'),
+            (AppState.themeModeDark, '深色', '固定深色背景'),
+            (AppState.themeModeLight, '浅色', '固定浅色纸底'),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, option.$1),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(option.$2,
+                            style: Theme.of(context).textTheme.bodyMedium),
+                        Text(option.$3,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: inkOf(context).inkMuted)),
+                      ],
+                    ),
+                  ),
+                  if (state.themeMode == option.$1)
+                    Icon(Icons.check, size: 18, color: inkOf(context).accentText),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) {
+      await state.setThemeMode(picked);
+    }
+  }
+
   String _bgScopeLabel() {
     switch (state.bgScope) {
       case AppState.bgScopeFull:
@@ -1116,6 +1169,14 @@ class _SettingsPageState extends State<SettingsPage> {
           _SectionTitle('外观'),
           _SettingCard(children: [
             _SettingRow(
+              icon: Icons.dark_mode_outlined,
+              title: '外观模式',
+              subtitle: '跟随系统自动切换，或固定深色 / 浅色',
+              action: _themeModeLabel(),
+              onTap: _pickThemeMode,
+            ),
+            Divider(height: 1, color: t.hairline),
+            _SettingRow(
               icon: Icons.font_download_outlined,
               title: '界面字体',
               subtitle: '本应用包含小米 MiSans 字体，依其许可免费商用；Inter/Cascadia 依 OFL',
@@ -1451,15 +1512,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ]),
           ]),
         _group([
-          _SectionTitle('即将上线'),
-          _SettingCard(children: [
-            _DisabledRow(
-                icon: Icons.enhanced_encryption_outlined,
-                title: '正文端到端加密',
-                subtitle: '正文加密后再上云，与已上线的密码锁、隐私空间无关'),
-          ]),
-        ]),
-        _group([
           _SectionTitle('搜索范围'),
           Text(
             _searchScopeSummary(),
@@ -1774,59 +1826,6 @@ class _SliderRow extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _DisabledRow extends StatelessWidget {
-  const _DisabledRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = inkOf(context);
-    return Opacity(
-      opacity: 0.55,
-      child: Padding(
-        padding: const EdgeInsets.all(spaceMd),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: t.inkMuted),
-            const SizedBox(width: spaceMd),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: Theme.of(context).textTheme.bodyMedium),
-                  const SizedBox(height: 2),
-                  Text(subtitle,
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: t.inkMuted)),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: spaceSm, vertical: 3),
-              decoration: BoxDecoration(
-                color: t.surfaceAlt,
-                borderRadius: BorderRadius.circular(radiusSm),
-              ),
-              child: Text('开发中',
-                  style: Theme.of(context).textTheme.labelSmall),
-            ),
-          ],
-        ),
       ),
     );
   }

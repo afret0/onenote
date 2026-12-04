@@ -121,7 +121,7 @@ void main() {
     });
   });
 
-  testWidgets('trash menu moves the note to trash after confirm',
+  testWidgets('trash menu trashes immediately and undo restores',
       (WidgetTester tester) async {
     final (db, state, _) = await seed(tester);
 
@@ -131,14 +131,20 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
 
-    expect(find.text('「buffer」将保留 90 天，可随时恢复。'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '确定'));
-    await tester.pumpAndSettle();
-
+    expect(find.text('「buffer」将保留 90 天，可随时恢复。'), findsNothing);
     expect(find.widgetWithText(NoteCard, 'buffer'), findsNothing);
     expect(state.notes.any((n) => n.title == 'buffer'), isFalse);
+    expect(find.text('已移入回收站「buffer」'), findsOneWidget);
+    expect(find.text('撤销'), findsOneWidget);
     await tester.runAsync(() async {
       expect((await db.listTrash()).length, 1);
+    });
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(NoteCard, 'buffer'), findsOneWidget);
+    await tester.runAsync(() async {
+      expect((await db.listTrash()).length, 0);
     });
   });
 

@@ -51,6 +51,7 @@ class SyncEngine extends ChangeNotifier {
   final AppDb db;
   final AttachmentStore? Function() _attachments;
   final RemoteStore? storeOverride;
+  static RemoteStore? storeOverrideForTest;
   final ContentVault? vault;
   Future<void> Function()? onMaintenance;
 
@@ -92,6 +93,9 @@ class SyncEngine extends ChangeNotifier {
   Future<RemoteStore?> buildStore() async {
     if (storeOverride != null) {
       return storeOverride;
+    }
+    if (storeOverrideForTest != null) {
+      return storeOverrideForTest;
     }
     return _storeFromSettings(await db.allSettings());
   }
@@ -228,8 +232,11 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> syncLockMarkers() async {
+    if (_disposed) {
+      return;
+    }
     final store = _store ?? await buildStore();
-    if (store == null) {
+    if (_disposed || store == null) {
       developer.log('skip, 未配置同步远端锁屏直接用本地密码标记');
       return;
     }

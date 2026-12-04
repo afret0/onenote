@@ -49,7 +49,7 @@ class InkTokens extends ThemeExtension<InkTokens> {
     surfaceAlt: Color(0xFFEFEBF2),
     ink: Color(0xFF1C1917),
     inkMuted: Color(0xFF57534E),
-    inkFaint: Color(0xFF8A857E),
+    inkFaint: Color(0xFF6B665F),
     hairline: Color(0xFFE5E0EA),
     accent: Color(0xFF6E4B85),
     accentText: Color(0xFF5F4176),
@@ -220,6 +220,17 @@ const motionFast = Duration(milliseconds: 150);
 const motionBase = Duration(milliseconds: 220);
 const motionCurve = Curves.easeOutCubic;
 
+Future<void> inkScrollTo(BuildContext context, ScrollPosition position,
+    double target,
+    {Duration duration = const Duration(milliseconds: 250),
+    Curve curve = motionCurve}) {
+  if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+    position.jumpTo(target);
+    return Future.value();
+  }
+  return position.animateTo(target, duration: duration, curve: curve);
+}
+
 const spaceXs = 4.0;
 const noteTextColumnWidth = 684.0;
 const spaceSm = 8.0;
@@ -284,6 +295,8 @@ ThemeData buildInkTheme(
     textTheme: textTheme,
     extensions: [tokens],
     splashFactory: InkSparkle.splashFactory,
+    focusColor: tokens.accent.withValues(alpha: 0.12),
+    hoverColor: tokens.ink.withValues(alpha: 0.05),
     dividerTheme: DividerThemeData(color: tokens.hairline, thickness: 1, space: 1),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(

@@ -54,4 +54,36 @@ void main() {
     expect(formatWindowSize(const Size(1300, 800)), '1300x800');
     expect(formatWindowSize(const Size(975.4, 600.6)), '975x601');
   });
+
+  group('enforceMinimumWindowSize', () {
+    const screen = Size(1920, 1080);
+    test('undersized grows to minimum', () {
+      expect(enforceMinimumWindowSize(const Size(300, 400), screen),
+          const Size(420, 480));
+      expect(enforceMinimumWindowSize(const Size(500, 400), screen),
+          const Size(500, 480));
+    });
+    test('large enough passes through', () {
+      expect(enforceMinimumWindowSize(const Size(1300, 800), screen),
+          const Size(1300, 800));
+      expect(enforceMinimumWindowSize(const Size(420, 480), screen),
+          const Size(420, 480));
+    });
+    test('minimum clamps to a smaller screen', () {
+      expect(enforceMinimumWindowSize(const Size(300, 400), const Size(380, 450)),
+          const Size(380, 450));
+    });
+  });
+
+  group('windowTitleFor', () {
+    test('empty falls back to app name', () {
+      expect(windowTitleFor(null), 'onenote');
+      expect(windowTitleFor(''), 'onenote');
+      expect(windowTitleFor('   '), 'onenote');
+    });
+    test('note title prefixed with separator', () {
+      expect(windowTitleFor('周会记录'), '周会记录 · onenote');
+      expect(windowTitleFor(' 周会 '), '周会 · onenote');
+    });
+  });
 }

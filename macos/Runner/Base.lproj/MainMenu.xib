@@ -33,7 +33,12 @@
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="VOq-y0-SEH"/>
-                            <menuItem title="Preferences…" id="BOF-NM-1cW"/>
+                            <menuItem title="Settings…" keyEquivalent="," id="BOF-NM-1cW">
+                                <connections>
+                                    <action selector="onenoteMenuCommand:" target="-1" id="oN1-st-act"/>
+                                </connections>
+                                <string key="representedObject">settings</string>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="wFC-TO-SCJ"/>
                             <menuItem title="Services" id="NMo-om-nkz">
                                 <modifierMask key="keyEquivalentModifierMask"/>
@@ -62,6 +67,34 @@
                                 <connections>
                                     <action selector="terminate:" target="-1" id="Te7-pn-YzF"/>
                                 </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+                <menuItem title="File" id="oN1-fl-mnu">
+                    <modifierMask key="keyEquivalentModifierMask"/>
+                    <menu key="submenu" title="File" id="oN1-fl-sub">
+                        <items>
+                            <menuItem title="New Note" keyEquivalent="n" id="oN1-nw-nte">
+                                <connections>
+                                    <action selector="onenoteMenuCommand:" target="-1" id="oN1-nw-act"/>
+                                </connections>
+                                <string key="representedObject">newNote</string>
+                            </menuItem>
+                            <menuItem title="New Notebook" keyEquivalent="N" id="oN1-nw-nbk">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                <connections>
+                                    <action selector="onenoteMenuCommand:" target="-1" id="oN1-nb-act"/>
+                                </connections>
+                                <string key="representedObject">newNotebook</string>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="oN1-fl-sep"/>
+                            <menuItem title="Sync Now" id="oN1-sy-now">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="onenoteMenuCommand:" target="-1" id="oN1-sy-act"/>
+                                </connections>
+                                <string key="representedObject">sync</string>
                             </menuItem>
                         </items>
                     </menu>
@@ -120,8 +153,9 @@
                                     <items>
                                         <menuItem title="Find…" tag="1" id="Xz5-n4-O0W">
                                             <connections>
-                                                <action selector="performFindPanelAction:" target="-1" id="cD7-Qs-BN4"/>
+                                                <action selector="onenoteMenuCommand:" target="-1" id="cD7-Qs-BN4"/>
                                             </connections>
+                                            <string key="representedObject">find</string>
                                         </menuItem>
                                         <menuItem title="Find and Replace…" tag="12" keyEquivalent="f" id="YEy-JH-Tfz">
                                             <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
@@ -289,6 +323,14 @@
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="View" id="HyV-fh-RgO">
                         <items>
+                            <menuItem title="Toggle Sidebar" keyEquivalent="s" id="oN1-tg-sdb">
+                                <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
+                                <connections>
+                                    <action selector="onenoteMenuCommand:" target="-1" id="oN1-tg-act"/>
+                                </connections>
+                                <string key="representedObject">toggleSidebar</string>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="oN1-vw-sep"/>
                             <menuItem title="Enter Full Screen" keyEquivalent="f" id="4J7-dP-txa">
                                 <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
                                 <connections>

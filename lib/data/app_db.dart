@@ -183,6 +183,8 @@ class AppDb extends _$AppDb {
   static const lastViewScopeKey = 'lastViewScope';
   static const lastViewNoteKey = 'lastViewNote';
   static const narrowStartupKey = 'narrowStartup';
+  static const themeModeKey = 'themeMode';
+  static const sidebarHiddenKey = 'sidebarHidden';
   static const searchExcludeNotesPrefix = 'searchExcludeNotes:';
   static const searchScopeUpdateAtKey = 'searchScopeUpdateAt';
   static const searchExcludeUpdateAtPrefix = 'searchExcludeUpdateAt:';

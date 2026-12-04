@@ -11,6 +11,7 @@ import 'data/font_store.dart';
 import 'data/password_lock.dart';
 import 'lock/background_lock.dart';
 import 'lock/biometrics.dart';
+import 'menu_commands.dart';
 import 'state/app_state.dart';
 import 'sync/sync_engine.dart';
 import 'synthetic_paste.dart';
@@ -19,6 +20,8 @@ import 'ui/dialogs.dart';
 import 'ui/home_page.dart';
 import 'ui/lock_screen.dart';
 import 'ui/theme.dart';
+import 'ui/widgets.dart';
+import 'window_metrics.dart';
 import 'window_setup.dart';
 
 Future<void> main() async {
@@ -70,6 +73,62 @@ class _OneNoteAppState extends State<OneNoteApp> {
   final _navKey = GlobalKey<NavigatorState>();
   bool _relocking = false;
   bool _forcePassword = false;
+  String _rootThemeMode = AppState.themeModeDefault;
+  String? _lastWindowTitle;
+
+  @override
+  void initState() {
+    super.initState();
+    MenuCommands.install(_dispatchMenuCommand);
+    widget.db.getSetting(AppDb.themeModeKey).then((raw) {
+      if (!mounted || raw == null) {
+        return;
+      }
+      if (raw == AppState.themeModeSystem ||
+          raw == AppState.themeModeDark ||
+          raw == AppState.themeModeLight) {
+        setState(() => _rootThemeMode = raw);
+      } else {
+        developer.log('skip, 根库外观模式非法回退默认, raw: $raw');
+      }
+    });
+  }
+
+  Future<void> _dispatchMenuCommand(String command) async {
+    final handler = state?.menuCommandHandler;
+    if (handler == null) {
+      developer.log('skip, 锁屏或页面未就绪忽略菜单命令, command: $command');
+      return;
+    }
+    await handler(command);
+  }
+
+  void _syncWindowTitle() {
+    final controller = widget.windowController;
+    if (controller == null) {
+      return;
+    }
+    final s = state;
+    final openId = s?.openNoteId;
+    final note = s != null && openId != null ? s.noteById(openId) : null;
+    final title = windowTitleFor(note == null ? null : noteDisplayTitle(note));
+    if (title == _lastWindowTitle) {
+      return;
+    }
+    _lastWindowTitle = title;
+    controller.setTitle(title);
+  }
+
+  ThemeMode _themeModeFor(String value) {
+    switch (value) {
+      case AppState.themeModeSystem:
+        return ThemeMode.system;
+      case AppState.themeModeLight:
+        return ThemeMode.light;
+      default:
+        return ThemeMode.dark;
+    }
+  }
 
   @override
   void dispose() {
@@ -86,6 +145,7 @@ class _OneNoteAppState extends State<OneNoteApp> {
     s.lockHandler = _relock;
     s.switchSpaceHandler = _switchSpace;
     s.destroyChildSpaceHandler = () => _destroyCurrentSpace(s);
+    s.addListener(_syncWindowTitle);
     setState(() {
       state = s;
       _spaceDb = spaceId == null || spaceId.isEmpty ? null : db;
@@ -159,9 +219,11 @@ class _OneNoteAppState extends State<OneNoteApp> {
       state = null;
       _spaceDb = null;
     });
+    s.removeListener(_syncWindowTitle);
     s.dispose();
     db?.close();
     _relocking = false;
+    _syncWindowTitle();
     developer.log('done, 已回到锁屏');
   }
 
@@ -180,9 +242,11 @@ class _OneNoteAppState extends State<OneNoteApp> {
       _spaceDb = null;
       _forcePassword = true;
     });
+    s.removeListener(_syncWindowTitle);
     s.dispose();
     db?.close();
     _relocking = false;
+    _syncWindowTitle();
     developer.log('done, 切换空间回锁屏强制密码');
   }
 
@@ -258,6 +322,9 @@ class _OneNoteAppState extends State<OneNoteApp> {
   @override
   Widget build(BuildContext context) {
     final s = state;
+    if (s != null && !s.isChildSpace) {
+      _rootThemeMode = s.themeMode;
+    }
     final sans = s == null ? miSansFamily : _sansFor(s);
     final fontScale = s?.fontScale ?? AppState.fontScaleDefault;
     final noteFontSize = s?.noteFontSize ?? AppState.noteFontSizeDefault;
@@ -268,7 +335,17 @@ class _OneNoteAppState extends State<OneNoteApp> {
           sans: sans, fontScale: fontScale, noteFontSize: noteFontSize),
       darkTheme: buildInkTheme(Brightness.dark,
           sans: sans, fontScale: fontScale, noteFontSize: noteFontSize),
-      themeMode: ThemeMode.dark,
+      themeMode: _themeModeFor(s?.themeMode ?? _rootThemeMode),
+      builder: (context, child) {
+        if (MediaQuery.of(context).disableAnimations) {
+          return Theme(
+            data: Theme.of(context)
+                .copyWith(splashFactory: NoSplash.splashFactory),
+            child: child!,
+          );
+        }
+        return child!;
+      },
       home: s == null
           ? LockGate(
               key: ValueKey(_forcePassword),

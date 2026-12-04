@@ -5,6 +5,8 @@ const designScreenWidth = 1920.0;
 const designScreenHeight = 1080.0;
 const defaultWindowWidth = 1300.0;
 const defaultWindowHeight = 800.0;
+const minimumWindowWidth = 420.0;
+const minimumWindowHeight = 480.0;
 const windowSizeSettingKey = 'windowSize';
 
 Size scaledDefaultWindowSize(Size screen) {
@@ -23,6 +25,18 @@ Size fitWindowSize(Size size, Size screen) {
       math.min(screen.width / size.width, screen.height / size.height);
   return Size((size.width * scale).floorToDouble(),
       (size.height * scale).floorToDouble());
+}
+
+Size enforceMinimumWindowSize(Size size, Size screen) {
+  final minWidth = math.min(minimumWindowWidth, screen.width);
+  final minHeight = math.min(minimumWindowHeight, screen.height);
+  if (size.width >= minWidth && size.height >= minHeight) return size;
+  return Size(math.max(size.width, minWidth), math.max(size.height, minHeight));
+}
+
+String windowTitleFor(String? noteTitle) {
+  final title = noteTitle?.trim() ?? '';
+  return title.isEmpty ? 'onenote' : '$title · onenote';
 }
 
 Size? parseWindowSize(String? raw) {

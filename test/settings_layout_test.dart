@@ -53,7 +53,7 @@ void main() {
     final state = await seed(tester);
     await pumpSettings(tester, state);
 
-    const titles = ['外观', '启动', '笔记', '数据保留', '同步', '密码与隐私', '剪藏', '即将上线', '搜索范围', '关于'];
+    const titles = ['外观', '启动', '笔记', '数据保留', '同步', '密码与隐私', '剪藏', '搜索范围', '关于'];
     for (final title in titles) {
       expect(dx(tester, title), dx(tester, '外观'));
     }
@@ -76,12 +76,32 @@ void main() {
     expect(dx(tester, '同步'), dx(tester, '外观'));
     expect(dx(tester, '密码与隐私'), greaterThan(dx(tester, '外观')));
     expect(dx(tester, '剪藏'), dx(tester, '密码与隐私'));
-    expect(dx(tester, '即将上线'), dx(tester, '剪藏'));
     expect(dx(tester, '搜索范围'), dx(tester, '剪藏'));
     expect(dx(tester, '关于'), dx(tester, '剪藏'));
-    expect(dy(tester, '即将上线'), greaterThan(dy(tester, '剪藏')));
-    expect(dy(tester, '搜索范围'), greaterThan(dy(tester, '即将上线')));
+    expect(dy(tester, '搜索范围'), greaterThan(dy(tester, '剪藏')));
     expect(dy(tester, '关于'), greaterThan(dy(tester, '搜索范围')));
+    expect(find.text('即将上线'), findsNothing);
+  });
+
+  testWidgets('appearance mode row switches and persists theme mode',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final state = await seed(tester);
+    await pumpSettings(tester, state);
+
+    expect(find.text('外观模式'), findsOneWidget);
+    expect(find.text('深色'), findsOneWidget);
+
+    await tester.tap(find.text('外观模式'));
+    await tester.pumpAndSettle();
+    expect(find.text('跟随系统'), findsOneWidget);
+
+    await tester.tap(find.text('浅色'));
+    await tester.pumpAndSettle();
+    expect(state.themeMode, AppState.themeModeLight);
+    expect(find.text('浅色'), findsOneWidget);
   });
 
   testWidgets('settings back button uses click cursor without tooltip',
@@ -111,13 +131,12 @@ void main() {
 
     expect(dx(tester, '启动'), dx(tester, '外观'));
     expect(dx(tester, '笔记'), dx(tester, '外观'));
-    expect(dx(tester, '数据保留'), dx(tester, '外观'));
-    expect(dx(tester, '同步'), greaterThan(dx(tester, '外观')));
+    expect(dx(tester, '数据保留'), greaterThan(dx(tester, '外观')));
+    expect(dx(tester, '同步'), dx(tester, '数据保留'));
     expect(dx(tester, '密码与隐私'), dx(tester, '同步'));
-    expect(dx(tester, '剪藏'), dx(tester, '同步'));
-    expect(dx(tester, '即将上线'), greaterThan(dx(tester, '剪藏')));
-    expect(dx(tester, '搜索范围'), dx(tester, '即将上线'));
-    expect(dx(tester, '关于'), dx(tester, '即将上线'));
+    expect(dx(tester, '剪藏'), greaterThan(dx(tester, '同步')));
+    expect(dx(tester, '搜索范围'), dx(tester, '剪藏'));
+    expect(dx(tester, '关于'), dx(tester, '剪藏'));
     expect(dy(tester, '关于'), greaterThan(dy(tester, '搜索范围')));
   });
 

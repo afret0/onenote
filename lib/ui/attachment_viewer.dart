@@ -293,6 +293,11 @@ class _ZoomImageState extends State<_ZoomImage>
   }
 
   void _animateTo(Matrix4 target) {
+    if (MediaQuery.of(context).disableAnimations) {
+      _zoomAnim.stop();
+      _transform.value = target;
+      return;
+    }
     _zoomTween = Matrix4Tween(begin: _transform.value, end: target)
         .animate(CurvedAnimation(parent: _zoomAnim, curve: Curves.easeOutCubic));
     _zoomAnim

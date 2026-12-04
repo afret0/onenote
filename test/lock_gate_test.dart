@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,11 +12,26 @@ import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/password_lock.dart';
 import 'package:onenote/lock/app_focus.dart';
 import 'package:onenote/lock/bio_binding.dart';
+import 'package:onenote/sync/remote_store.dart';
 import 'package:onenote/sync/sync_engine.dart';
 import 'package:onenote/ui/lock_screen.dart';
 import 'package:onenote/ui/theme.dart';
 
 import 'fake_local_auth.dart';
+import 'sync/fake_remote_store.dart';
+
+class GatedStore extends FakeRemoteStore {
+  Completer<void>? gate;
+
+  @override
+  Future<RemoteReadResult> read(String path, {String? ifNoneMatch}) async {
+    final g = gate;
+    if (g != null) {
+      await g.future;
+    }
+    return super.read(path, ifNoneMatch: ifNoneMatch);
+  }
+}
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,6 +53,7 @@ void main() {
   });
 
   tearDown(() async {
+    SyncEngine.storeOverrideForTest = null;
     LocalAuthPlatform.instance = originalAuth;
     for (final db in dbs) {
       await db.close();
@@ -906,6 +923,106 @@ void main() {
           await db.getSetting(AppDb.privacySpaceKey));
       expect(ref!.lock.len, 11);
       expect(ref.lock.updateAt, greaterThan(2000));
+    });
+  });
+
+  testWidgets('本地有锁时锁屏不等远端, 慢远端不阻塞输入', (WidgetTester tester) async {
+    final db = track(AppDb(NativeDatabase.memory()));
+    final store = GatedStore()..gate = Completer<void>();
+    await tester.runAsync(() async {
+      await db.setSetting(
+          AppDb.appLockKey, PasswordLock.create('gate-pass', 1000).encode());
+      store.objects[SyncEngine.manifestFile] = Uint8List.fromList(utf8.encode(
+          jsonEncode({'appLock': PasswordLock.create('gate-pass', 1000).toJson()})));
+      SyncEngine.storeOverrideForTest = store;
+    });
+    AppDb? entered;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: LockGate(globalDb: db, onUnlocked: (d, s) => entered = d),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('onenote 已锁定'), findsOneWidget);
+    expect(find.text('正在打开…'), findsNothing);
+    expect(entered, isNull);
+
+    await tester.runAsync(() async {
+      store.gate!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await tester.pump();
+    });
+    expect(find.text('onenote 已锁定'), findsOneWidget);
+    expect(entered, isNull);
+    expect(store.readLog, contains(SyncEngine.manifestFile));
+  });
+
+  testWidgets('本地无锁且配置同步时先占位, 远端下发密码后展示锁屏',
+      (WidgetTester tester) async {
+    final db = track(AppDb(NativeDatabase.memory()));
+    final store = GatedStore()..gate = Completer<void>();
+    await tester.runAsync(() async {
+      await db.setSetting(AppDb.syncProtocolKey, 'webdav');
+      store.objects[SyncEngine.manifestFile] = Uint8List.fromList(utf8.encode(
+          jsonEncode({'appLock': PasswordLock.create('remote-pass', 5000).toJson()})));
+      SyncEngine.storeOverrideForTest = store;
+    });
+    AppDb? entered;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: LockGate(globalDb: db, onUnlocked: (d, s) => entered = d),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('正在打开…'), findsOneWidget);
+    expect(entered, isNull);
+
+    await tester.runAsync(() async {
+      store.gate!.complete();
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (find.text('onenote 已锁定').evaluate().isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    expect(find.text('onenote 已锁定'), findsOneWidget);
+    expect(entered, isNull);
+
+    await tester.enterText(find.byType(TextField), 'remote-pass');
+    await tester.tap(find.text('解锁'));
+    await tester.pump();
+    await tester.pump();
+    expect(entered, same(db));
+  });
+
+  testWidgets('远端清除 App 密码后锁屏自动进入', (WidgetTester tester) async {
+    final db = track(AppDb(NativeDatabase.memory()));
+    final store = FakeRemoteStore();
+    await tester.runAsync(() async {
+      await db.setSetting(
+          AppDb.appLockKey, PasswordLock.create('old-pass', 1000).encode());
+      store.objects[SyncEngine.manifestFile] = Uint8List.fromList(utf8.encode(
+          jsonEncode({'appLock': PasswordLock.clearedAt(5000).toJson()})));
+      SyncEngine.storeOverrideForTest = store;
+    });
+    AppDb? entered;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: LockGate(globalDb: db, onUnlocked: (d, s) => entered = d),
+    ));
+    await tester.runAsync(() async {
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (entered == null && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    expect(entered, same(db));
+    await tester.runAsync(() async {
+      expect(
+          PasswordLock.parse(await db.getSetting(AppDb.appLockKey))!.active,
+          isFalse);
     });
   });
 }

@@ -73,4 +73,22 @@ void main() {
         of: find.byType(ScopeTile), matching: find.byType(InkWell)));
     expect(inkWell.mouseCursor, SystemMouseCursors.click);
   });
+
+  test('faint ink keeps 4.5:1 on every surface in both themes', () {
+    for (final t in [InkTokens.light, InkTokens.dark]) {
+      for (final bg in [t.paper, t.surface, t.surfaceAlt]) {
+        expect(contrastRatio(t.inkFaint, bg), greaterThanOrEqualTo(4.5),
+            reason: 'inkFaint on $bg');
+      }
+    }
+  });
+
+  test('theme exposes visible focus and neutral hover layers', () {
+    for (final brightness in Brightness.values) {
+      final theme = buildInkTheme(brightness);
+      final t = theme.extension<InkTokens>()!;
+      expect(theme.focusColor, t.accent.withValues(alpha: 0.12));
+      expect(theme.hoverColor, t.ink.withValues(alpha: 0.05));
+    }
+  });
 }

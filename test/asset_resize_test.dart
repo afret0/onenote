@@ -171,18 +171,19 @@ void main() {
     expect(state.assetWidths[imageId], 320);
     expect(tester.getSize(inlineImage()).width, 320);
 
-    await dragHandle(tester, 420);
-    expect(state.assetWidths[imageId], 740);
+    await dragHandle(tester, 300);
+    expect(state.assetWidths[imageId], 620);
     tester.view.physicalSize = const Size(1000, 900);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     final shrunkAvail = tester.getSize(find.byType(MarkdownView)).width;
-    expect(shrunkAvail, lessThan(740));
-    expect(tester.getSize(inlineImage()).width, shrunkAvail);
-    expect(state.assetWidths[imageId], 740);
+    expect(shrunkAvail, lessThan(620));
+    expect(tester.getSize(inlineImage()).width, shrunkAvail - 48,
+        reason: '左对齐后拖宽上限扣两侧 gutter');
+    expect(state.assetWidths[imageId], 620);
     tester.view.physicalSize = const Size(1400, 900);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.getSize(inlineImage()).width, 740);
+    expect(tester.getSize(inlineImage()).width, 620);
   });
 }

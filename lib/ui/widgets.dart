@@ -378,6 +378,16 @@ class EmptyState extends StatelessWidget {
             style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(color: t.inkMuted),
           ),
+          if (searching) ...[
+            const SizedBox(height: spaceXs),
+            Text(
+              '试试更换关键词，或在设置中扩大搜索范围',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: t.inkFaint),
+            ),
+          ],
           if (!searching && !isTrash) ...[
             const SizedBox(height: spaceMd),
             FilledButton.icon(

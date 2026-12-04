@@ -181,7 +181,7 @@ void main() {
     expect(find.widgetWithText(NoteCard, 'miss'), findsNothing);
   });
 
-  testWidgets('empty search box has no chinese hint and centers the magnifier',
+  testWidgets('empty search box shows scope hint and leading magnifier',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -213,9 +213,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('搜索标题与正文'), findsNothing);
+    expect(find.text('搜索全部笔记'), findsOneWidget);
     final field = tester.getRect(find.byType(TextField).first);
     final icon = tester.getRect(find.byIcon(Icons.search).first);
-    expect((icon.center.dx - field.center.dx).abs() < 1, isTrue);
+    expect(icon.center.dx, lessThan(field.center.dx));
     expect((icon.center.dy - field.center.dy).abs() < 1, isTrue);
   });
 

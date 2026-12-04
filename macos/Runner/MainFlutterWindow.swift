@@ -5,6 +5,12 @@ class MainFlutterWindow: NSWindow {
   private var pasteKeyMonitor: Any?
   private var commandSeenInEventStream = false
   private var pasteChannel: FlutterMethodChannel?
+  private static var menuChannel: FlutterMethodChannel?
+
+  static func dispatchMenuCommand(_ command: String) {
+    NSLog("onenote: menu command \(command)")
+    menuChannel?.invokeMethod(command, arguments: nil)
+  }
 
   override func awakeFromNib() {
     self.isRestorable = false
@@ -21,6 +27,9 @@ class MainFlutterWindow: NSWindow {
 
     pasteChannel = FlutterMethodChannel(
       name: "onenote/synthetic_paste",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    Self.menuChannel = FlutterMethodChannel(
+      name: "onenote/menu",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     pasteKeyMonitor = NSEvent.addLocalMonitorForEvents(
       matching: [.keyDown, .keyUp, .flagsChanged]

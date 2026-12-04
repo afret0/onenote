@@ -85,9 +85,7 @@ class _NoteTocPanelState extends State<NoteTocPanel> {
         target.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
     if (target == position.pixels) return;
     if (animated) {
-      position.animateTo(target,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic);
+      inkScrollTo(context, position, target);
     } else {
       position.jumpTo(target);
     }

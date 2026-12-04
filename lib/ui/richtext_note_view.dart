@@ -23,7 +23,6 @@ import '../richtext/markdown_codec.dart';
 import '../state/app_state.dart';
 import '../window_setup.dart';
 import 'conflict_panel.dart';
-import 'dialogs.dart';
 import 'note_autosave.dart';
 import 'note_toc.dart';
 import 'password_prompts.dart';
@@ -415,8 +414,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
     final target = (position.pixels + top - _revealOffset)
         .clamp(0.0, position.maxScrollExtent);
-    position.animateTo(target,
-        duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+    inkScrollTo(context, position, target);
   }
 
   void _rebuildMatches() {
@@ -495,8 +493,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
     final target = (position.pixels + top - _revealOffset)
         .clamp(0.0, position.maxScrollExtent);
-    position.animateTo(target,
-        duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+    inkScrollTo(context, position, target);
     return true;
   }
 
@@ -571,9 +568,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   void _scrollToTop() {
     final position = _scrollPosition;
     if (position != null) {
-      position.animateTo(0,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic);
+      inkScrollTo(context, position, 0);
     }
   }
 
@@ -1037,17 +1032,18 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     if (note == null) {
       return;
     }
-    final days = await state.db.retentionDays(AppDb.trashRetentionKey);
-    if (!mounted) {
-      return;
-    }
-    final ok = await confirm(context,
-        title: '移入回收站',
-        message: '「${_titleOf(note)}」将保留 $days 天，可随时恢复。');
-    if (ok && mounted) {
-      await _save(silent: true);
-      await state.trashNote(note.id);
-    }
+    final title = _titleOf(note);
+    final messenger = ScaffoldMessenger.of(context);
+    await _save(silent: true);
+    await state.trashNote(note.id);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text('已移入回收站「$title」'),
+      action: SnackBarAction(
+        label: '撤销',
+        onPressed: () => state.restoreNote(note.id),
+      ),
+    ));
   }
 
   TextStyle _titleStyle(BuildContext context) {

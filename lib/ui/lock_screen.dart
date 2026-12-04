@@ -13,6 +13,7 @@ import '../state/lock_attempts.dart';
 import '../sync/sync_engine.dart';
 import 'password_field.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 class LockGate extends StatefulWidget {
   const LockGate(
@@ -33,6 +34,7 @@ class _LockGateState extends State<LockGate> {
   final _controller = MaskedPasswordController();
   final _focus = FocusNode();
   bool _preparing = true;
+  bool _entered = false;
   bool _obscure = true;
   bool _busy = false;
   bool _bioAvailable = false;
@@ -62,19 +64,104 @@ class _LockGateState extends State<LockGate> {
   }
 
   Future<void> _prepare() async {
-    final engine = SyncEngine(widget.globalDb);
-    await engine.syncLockMarkers();
-    engine.dispose();
+    final lock =
+        PasswordLock.parse(await widget.globalDb.getSetting(AppDb.appLockKey));
     if (!mounted) {
       return;
     }
-    final lock =
-        PasswordLock.parse(await widget.globalDb.getSetting(AppDb.appLockKey));
-    if (lock == null || !lock.active) {
-      developer.log('hit, 未设置 App 密码直接进入');
+    if (lock != null && lock.active) {
+      await _readyLocal();
+      unawaited(_reconcileMarkers());
+      return;
+    }
+    final protocol = await widget.globalDb.getSetting(AppDb.syncProtocolKey);
+    if (!mounted) {
+      return;
+    }
+    if (protocol == null || protocol == AppDb.syncProtocolOff) {
+      developer.log('hit, 未设置 App 密码且未配置同步直接进入');
+      setState(() {
+        _preparing = false;
+        _entered = true;
+      });
       widget.onUnlocked(widget.globalDb, null);
       return;
     }
+    developer.log('hit, 本地无 App 密码先等远端锁标记, protocol: $protocol');
+    await _syncMarkers();
+    if (!mounted) {
+      return;
+    }
+    final refreshed =
+        PasswordLock.parse(await widget.globalDb.getSetting(AppDb.appLockKey));
+    if (!mounted) {
+      return;
+    }
+    if (refreshed != null && refreshed.active) {
+      developer.log('hit, 远端下发了 App 密码展示锁屏');
+      await _readyLocal();
+      return;
+    }
+    developer.log('hit, 远端确认无 App 密码直接进入');
+    setState(() {
+      _preparing = false;
+      _entered = true;
+    });
+    widget.onUnlocked(widget.globalDb, null);
+  }
+
+  Future<void> _syncMarkers() async {
+    final engine = SyncEngine(widget.globalDb);
+    try {
+      await engine.syncLockMarkers();
+    } catch (err) {
+      developer.log('skip, 拉取远端锁标记失败回退本地, err: $err');
+    } finally {
+      engine.dispose();
+    }
+  }
+
+  Future<void> _reconcileMarkers() async {
+    try {
+      final beforeLock = await widget.globalDb.getSetting(AppDb.appLockKey);
+      final beforePrivacy =
+          await widget.globalDb.getSetting(AppDb.privacySpaceKey);
+      await _syncMarkers();
+      if (!mounted || _busy) {
+        return;
+      }
+      final afterLock = await widget.globalDb.getSetting(AppDb.appLockKey);
+      final afterPrivacy =
+          await widget.globalDb.getSetting(AppDb.privacySpaceKey);
+      if (!mounted) {
+        return;
+      }
+      if (beforeLock == afterLock && beforePrivacy == afterPrivacy) {
+        developer.log('skip, 后台锁标记无变化保持锁屏');
+        return;
+      }
+      final lock = PasswordLock.parse(afterLock);
+      if (lock == null || !lock.active) {
+        if (widget.forcePassword || _controller.text.isNotEmpty) {
+          developer.log('skip, 远端清除了 App 密码但强制密码或用户已输入不自动进入');
+          return;
+        }
+        developer.log('hit, 远端已清除 App 密码直接进入');
+        widget.onUnlocked(widget.globalDb, null);
+        return;
+      }
+      final autoLocks = await _collectAutoLocks();
+      if (!mounted) {
+        return;
+      }
+      setState(() => _autoLocks = autoLocks);
+      developer.log('done, 后台对齐远端锁标记已刷新候选锁');
+    } catch (err) {
+      developer.log('skip, 后台锁标记对齐失败保持本地锁屏, err: $err');
+    }
+  }
+
+  Future<void> _readyLocal() async {
     if (!widget.forcePassword &&
         Biometrics.systemAppLockSupported &&
         await widget.globalDb.getSetting(AppDb.trustSystemLockKey) == '1') {
@@ -467,6 +554,33 @@ class _LockGateState extends State<LockGate> {
   Widget build(BuildContext context) {
     final t = inkOf(context);
     if (_preparing) {
+      return Scaffold(
+        backgroundColor: t.paper,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const BrandMark(),
+              const SizedBox(height: spaceMd),
+              const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(height: spaceSm),
+              Text(
+                '正在打开…',
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: t.inkMuted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_entered) {
       return const SizedBox.shrink();
     }
     final cooling = _cooldownMs > 0;

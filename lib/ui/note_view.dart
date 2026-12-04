@@ -32,6 +32,7 @@ import 'note_autosave.dart';
 import 'note_toc.dart';
 import 'password_prompts.dart';
 import 'richtext_note_view.dart';
+import '../window_setup.dart' show isDesktopWindow;
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -350,9 +351,7 @@ class NoteViewState extends State<NoteView> {
       final top = viewport.localToGlobal(Offset.zero).dy;
       final target = (_renderScroll.position.pixels + global.dy - top - 96)
           .clamp(0.0, _renderScroll.position.maxScrollExtent);
-      _renderScroll.animateTo(target,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic);
+      inkScrollTo(context, _renderScroll.position, target);
     });
   }
 
@@ -778,9 +777,7 @@ class NoteViewState extends State<NoteView> {
               top -
               noteTocRevealOffset)
           .clamp(0.0, _renderScroll.position.maxScrollExtent);
-      _renderScroll.animateTo(target,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic);
+      inkScrollTo(context, _renderScroll.position, target);
     });
   }
 
@@ -803,8 +800,8 @@ class NoteViewState extends State<NoteView> {
     if (!_renderScroll.hasClients) {
       return;
     }
-    _renderScroll.animateTo(0,
-        duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+    inkScrollTo(context, _renderScroll.position, 0,
+        duration: const Duration(milliseconds: 300));
   }
 
   void _touchLease() {
@@ -1145,8 +1142,8 @@ class NoteViewState extends State<NoteView> {
     painter.dispose();
     developer.log(
         'hit, 查找定位, noteId: ${widget.noteId}, index: $_findIndex, offset: $start, 前缀高: ${prefixHeight.round()}, 目标滚动: ${target.round()}');
-    _editScroll.animateTo(target,
-        duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic);
+    inkScrollTo(context, _editScroll.position, target,
+        duration: const Duration(milliseconds: 200));
   }
 
   void _stepFindMatch(int delta) {
@@ -1819,16 +1816,17 @@ class NoteViewState extends State<NoteView> {
     if (note == null) {
       return;
     }
-    final days = await state.db.retentionDays(AppDb.trashRetentionKey);
-    if (!mounted) {
-      return;
-    }
-    final ok = await confirm(context,
-        title: '移入回收站',
-        message: '「${noteDisplayTitle(note)}」将保留 $days 天，可随时恢复。');
-    if (ok) {
-      await state.trashNote(note.id);
-    }
+    final title = noteDisplayTitle(note);
+    final messenger = ScaffoldMessenger.of(context);
+    await state.trashNote(note.id);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text('已移入回收站「$title」'),
+      action: SnackBarAction(
+        label: '撤销',
+        onPressed: () => state.restoreNote(note.id),
+      ),
+    ));
   }
 
   @override
@@ -2628,6 +2626,28 @@ Future<void> showNoteHistory(
   required String noteId,
   Future<void> Function()? onRestored,
 }) {
+  final size = MediaQuery.sizeOf(context);
+  if (size.width >= 900 && isDesktopWindow) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: inkOf(context).surface,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxWidth: 560, maxHeight: size.height * 0.7),
+          child: _HistorySheet(
+            dialog: true,
+            state: state,
+            noteId: noteId,
+            onRestored: () async {
+              Navigator.of(dialogContext).pop();
+              await onRestored?.call();
+            },
+          ),
+        ),
+      ),
+    );
+  }
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: inkOf(context).surface,
@@ -2730,11 +2750,13 @@ class _HistorySheet extends StatefulWidget {
     required this.state,
     required this.noteId,
     required this.onRestored,
+    this.dialog = false,
   });
 
   final AppState state;
   final String noteId;
   final Future<void> Function() onRestored;
+  final bool dialog;
 
   @override
   State<_HistorySheet> createState() => _HistorySheetState();
@@ -2742,15 +2764,25 @@ class _HistorySheet extends StatefulWidget {
 
 class _HistorySheetState extends State<_HistorySheet> {
   List<NoteVersion>? _versions;
+  ScrollController? _dialogScroll;
 
   @override
   void initState() {
     super.initState();
+    if (widget.dialog) {
+      _dialogScroll = ScrollController();
+    }
     widget.state.db.listVersions(widget.noteId).then((v) {
       if (mounted) {
         setState(() => _versions = v);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _dialogScroll?.dispose();
+    super.dispose();
   }
 
   Future<void> _restore(NoteVersion version) async {
@@ -2776,112 +2808,141 @@ class _HistorySheetState extends State<_HistorySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final t = inkOf(context);
-    final versions = _versions;
+    if (widget.dialog) {
+      return Padding(
+        padding: const EdgeInsets.only(top: spaceMd),
+        child: _body(context, _dialogScroll),
+      );
+    }
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.6,
       maxChildSize: 0.9,
-      builder: (context, scrollController) => versions == null
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(spaceLg, 0, spaceLg, spaceSm),
-                  child: Row(
-                    children: [
-                      Text('版本历史',
-                          style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(width: spaceSm),
-                      Text('${versions.length}',
-                          style: Theme.of(context).textTheme.labelSmall),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView.separated(
-                    controller: scrollController,
-                    padding: const EdgeInsets.fromLTRB(
-                        spaceMd, spaceSm, spaceMd, spaceLg),
-                    itemCount: versions.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: spaceSm),
-                    itemBuilder: (context, index) {
-                      final version = versions[index];
-                      final plain =
-                          widget.state.vault.plainOf(version.content);
-                      final preview = plain == null
-                          ? '正文已加密，输入密码后可查看'
-                          : notePreview(plain);
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: index == 0 ? t.accentSoft : t.paper,
-                          borderRadius: BorderRadius.circular(radiusMd),
-                          border: Border.all(
-                              color: index == 0 ? t.accent : t.hairline,
-                              width: index == 0 ? 1.2 : 1),
+      builder: (context, scrollController) =>
+          _body(context, scrollController),
+    );
+  }
+
+  Widget _body(BuildContext context, ScrollController? scrollController) {
+    final t = inkOf(context);
+    final versions = _versions;
+    return versions == null
+        ? const Center(child: CircularProgressIndicator())
+        : Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(spaceLg, 0, spaceLg, spaceSm),
+                child: Row(
+                  children: [
+                    Text('版本历史',
+                        style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(width: spaceSm),
+                    Text('${versions.length}',
+                        style: Theme.of(context).textTheme.labelSmall),
+                    if (widget.dialog) ...[
+                      const Spacer(),
+                      SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Semantics(
+                          container: true,
+                          button: true,
+                          label: '关闭',
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            iconSize: 18,
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(Icons.close),
+                          ),
                         ),
-                        padding: const EdgeInsets.all(spaceMd),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(formatDateTime(version.createAt),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: scrollController,
+                  padding: const EdgeInsets.fromLTRB(
+                      spaceMd, spaceSm, spaceMd, spaceLg),
+                  itemCount: versions.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: spaceSm),
+                  itemBuilder: (context, index) {
+                    final version = versions[index];
+                    final plain =
+                        widget.state.vault.plainOf(version.content);
+                    final preview = plain == null
+                        ? '正文已加密，输入密码后可查看'
+                        : notePreview(plain);
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: index == 0 ? t.accentSoft : t.paper,
+                        borderRadius: BorderRadius.circular(radiusMd),
+                        border: Border.all(
+                            color: index == 0 ? t.accent : t.hairline,
+                            width: index == 0 ? 1.2 : 1),
+                      ),
+                      padding: const EdgeInsets.all(spaceMd),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(formatDateTime(version.createAt),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                                color: t.ink)),
+                                    if (index == 0) ...[
+                                      const SizedBox(width: spaceSm),
+                                      Text('当前',
                                           style: Theme.of(context)
                                               .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                  color: t.ink)),
-                                      if (index == 0) ...[
-                                        const SizedBox(width: spaceSm),
-                                        Text('当前',
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall
-                                                ?.copyWith(color: t.accentText)),
-                                      ],
+                                              .labelSmall
+                                              ?.copyWith(color: t.accentText)),
                                     ],
-                                  ),
-                                  const SizedBox(height: spaceXs),
+                                  ],
+                                ),
+                                const SizedBox(height: spaceXs),
+                                Text(
+                                  version.title.trim().isEmpty
+                                      ? '无标题'
+                                      : version.title.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      Theme.of(context).textTheme.bodyMedium,
+                                ),
+                                if (preview.isNotEmpty)
                                   Text(
-                                    version.title.trim().isEmpty
-                                        ? '无标题'
-                                        : version.title.trim(),
+                                    preview,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style:
-                                        Theme.of(context).textTheme.bodyMedium,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(color: t.inkMuted),
                                   ),
-                                  if (preview.isNotEmpty)
-                                    Text(
-                                      preview,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(color: t.inkMuted),
-                                    ),
-                                ],
-                              ),
+                              ],
                             ),
-                            if (index != 0)
-                              TextButton(
-                                onPressed: () => _restore(version),
-                                child: const Text('恢复'),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
+                          ),
+                          if (index != 0)
+                            TextButton(
+                              onPressed: () => _restore(version),
+                              child: const Text('恢复'),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
-              ],
-            ),
-    );
+              ),
+            ],
+          );
   }
 }

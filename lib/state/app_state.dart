@@ -81,6 +81,10 @@ class AppState extends ChangeNotifier {
   static const noteFontSizeDefault = 18.0;
   static const narrowStartupNote = 'note';
   static const narrowStartupList = 'list';
+  static const themeModeSystem = 'system';
+  static const themeModeDark = 'dark';
+  static const themeModeLight = 'light';
+  static const themeModeDefault = themeModeDark;
   static const bgThemeDefault = shellBgRandom;
   static const bgScopePane = 'pane';
   static const bgScopeFull = 'full';
@@ -119,6 +123,8 @@ class AppState extends ChangeNotifier {
   Map<String, Set<String>> searchNoteExclusions = {};
   Map<String, String> lastOpenNote = {};
   String narrowStartup = narrowStartupNote;
+  String themeMode = themeModeDefault;
+  bool sidebarHidden = false;
   String bgTheme = bgThemeDefault;
   String bgScope = bgScopeDefault;
   Set<String> bgShapes = shellBgAllShapeIds.toSet();
@@ -157,6 +163,7 @@ class AppState extends ChangeNotifier {
   Future<void> Function()? onAppLocking;
 
   void Function(String message)? onClipSaved;
+  Future<void> Function(String command)? menuCommandHandler;
   Future<void> Function()? destroyChildSpaceHandler;
   VoidCallback? switchSpaceHandler;
 
@@ -247,6 +254,16 @@ class AppState extends ChangeNotifier {
       developer.log(
           'skip, 窄屏启动设置非法回退默认, raw: $savedStartup, fallback: $narrowStartup');
     }
+    final savedThemeMode = await db.getSetting(AppDb.themeModeKey);
+    if (savedThemeMode == themeModeSystem ||
+        savedThemeMode == themeModeDark ||
+        savedThemeMode == themeModeLight) {
+      themeMode = savedThemeMode!;
+    } else if (savedThemeMode != null) {
+      developer.log(
+          'skip, 外观模式设置非法回退默认, raw: $savedThemeMode, fallback: $themeMode');
+    }
+    sidebarHidden = await db.getSetting(AppDb.sidebarHiddenKey) == '1';
     final savedBgTheme = await db.getSetting(AppDb.bgThemeKey);
     if (savedBgTheme != null &&
         (isKnownShellBgTheme(savedBgTheme) ||
@@ -312,9 +329,11 @@ class AppState extends ChangeNotifier {
       await _startClipServer();
     }
     await sync.init();
+    initialized = true;
     unawaited(sync.requestSync('startup').then(_applyOutcome));
   }
 
+  bool initialized = false;
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -339,6 +358,13 @@ class AppState extends ChangeNotifier {
       developer.log('hit, 同步改动了本地数据刷新界面, reason: 同步回调');
       await reloadLockMarkers();
       await refresh();
+      if (!_disposed &&
+          appLock?.active == true &&
+          !systemLockTrusted &&
+          !_leaseHeld(_appLeaseKey)) {
+        developer.log('hit, 远端下发了新的 App 密码且本机无解锁租期回锁屏');
+        await lockApp();
+      }
     }
   }
 
@@ -1557,6 +1583,34 @@ class AppState extends ChangeNotifier {
     developer.log('done, 窄屏启动页面已切换, narrowStartup: $value');
     notifyListeners();
   }
+
+  Future<void> setThemeMode(String value) async {
+    if (value != themeModeSystem &&
+        value != themeModeDark &&
+        value != themeModeLight) {
+      developer.log('skip, 未知外观模式标识不写入, themeMode: $value');
+      return;
+    }
+    if (value == themeMode) {
+      return;
+    }
+    developer.log('done, 外观模式已切换, $themeMode -> $value');
+    themeMode = value;
+    await db.setSetting(AppDb.themeModeKey, value);
+    notifyListeners();
+  }
+
+  Future<void> setSidebarHidden(bool hidden) async {
+    if (hidden == sidebarHidden) {
+      return;
+    }
+    sidebarHidden = hidden;
+    await db.setSetting(AppDb.sidebarHiddenKey, hidden ? '1' : '0');
+    developer.log('done, 侧栏显隐已切换, sidebarHidden: $hidden');
+    notifyListeners();
+  }
+
+  Future<void> toggleSidebarHidden() => setSidebarHidden(!sidebarHidden);
 
   Future<void> randomizeBg({Random? rng}) async {
     final next = randomShellBgTheme(rng ?? Random());

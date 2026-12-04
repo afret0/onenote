@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
@@ -44,19 +45,32 @@ class WindowSizeController {
     display.dispose();
     final screen = Size(workArea.width, workArea.height);
     final saved = parseWindowSize(await db.getSetting(windowSizeSettingKey));
-    final target = saved == null
-        ? scaledDefaultWindowSize(screen)
-        : fitWindowSize(saved, screen);
+    final target = enforceMinimumWindowSize(
+        saved == null
+            ? scaledDefaultWindowSize(screen)
+            : fitWindowSize(saved, screen),
+        screen);
     final originX = workArea.x + (workArea.width - target.width) / 2;
     final originY = workArea.y + (workArea.height - target.height) / 2;
     developer.log(
         'hit, 启动窗口尺寸, screen: $screen, saved: $saved, target: $target, originX: $originX, originY: $originY');
+    window.minimumSize = na.Size(
+        width: math.min(minimumWindowWidth, screen.width),
+        height: math.min(minimumWindowHeight, screen.height));
     window.bounds = na.Rectangle(
         x: originX, y: originY, width: target.width, height: target.height);
     window.show();
     window.focus();
     _lastKnownSize = target;
     _listenerId = window.addListener(_onWindowEvent);
+  }
+
+  void setTitle(String title) {
+    final window = _window;
+    if (window == null) {
+      return;
+    }
+    window.title = title;
   }
 
   void dispose() {
