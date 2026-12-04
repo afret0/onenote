@@ -1084,7 +1084,7 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 目标笔记本已上锁无法新建, notebookId: $target');
       return null;
     }
-    await _pullBeforeWrite('createNote');
+    developer.log('hit, 新建笔记本地优先不等待写前同步, notebookId: $target');
     final note = await db.createNote(target, format: defaultNoteFormat);
     await vault.sealNote(note.id);
     await refresh();

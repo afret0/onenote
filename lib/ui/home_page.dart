@@ -72,6 +72,7 @@ class _HomePageState extends State<HomePage> {
   List<Note>? _searchHits;
   int _searchSeq = 0;
   bool _refreshingHits = false;
+  bool _creatingNote = false;
 
   AppState get state => widget.state;
 
@@ -282,22 +283,31 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _newNote() async {
-    if (state.notebooks.isEmpty) {
-      _snack('请先创建一个笔记本');
+    if (_creatingNote) {
+      developer.log('skip, 新建笔记进行中忽略重复点击');
       return;
     }
-    final target = state.scope.kind == NoteScopeKind.notebook
-        ? state.scope.notebookId!
-        : state.notebooks.first.id;
-    if (state.isNotebookLocked(target)) {
-      final ok = await unlockNotebookDialog(context, state, target);
-      if (!ok || !mounted) {
+    _creatingNote = true;
+    try {
+      if (state.notebooks.isEmpty) {
+        _snack('请先创建一个笔记本');
         return;
       }
-    }
-    final note = await state.createNote();
-    if (note == null && mounted) {
-      _snack('请先创建一个笔记本');
+      final target = state.scope.kind == NoteScopeKind.notebook
+          ? state.scope.notebookId!
+          : state.notebooks.first.id;
+      if (state.isNotebookLocked(target)) {
+        final ok = await unlockNotebookDialog(context, state, target);
+        if (!ok || !mounted) {
+          return;
+        }
+      }
+      final note = await state.createNote();
+      if (note == null && mounted) {
+        _snack('请先创建一个笔记本');
+      }
+    } finally {
+      _creatingNote = false;
     }
   }
 
