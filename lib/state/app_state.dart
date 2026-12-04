@@ -57,6 +57,7 @@ class AppState extends ChangeNotifier {
         attachments: () => attachments,
         storeOverride: syncStoreOverride,
         vault: vault);
+    vault.refetchEncryptedAsset = sync.refetchEncryptedAsset;
     sync.addListener(_onSyncChanged);
     sync.onMaintenance = runDailyBackup;
     attempts = LockAttempts(this.globalDb);
@@ -743,7 +744,19 @@ class AppState extends ChangeNotifier {
     if (note == null) {
       return null;
     }
-    final plain = vault.plainOf(note.content);
+    var plain = vault.plainOf(note.content);
+    if (plain == null && ContentCipher.isEncrypted(note.content)) {
+      if (await sync.refreshStaleNoteBody(noteId)) {
+        final refreshed = await db.findNote(noteId);
+        if (refreshed != null) {
+          plain = vault.plainOf(refreshed.content);
+          if (plain != null) {
+            unawaited(vault.warmNoteAssets(noteId));
+            return refreshed.copyWith(content: plain);
+          }
+        }
+      }
+    }
     if (plain == null) {
       developer.log('skip, 加密笔记本次运行尚未输入密码无法展示正文, noteId: $noteId');
       return note;
@@ -1135,7 +1148,7 @@ class AppState extends ChangeNotifier {
       var refs =
           AppDb.encodeAssetKeys(AttachmentStore.referencedIds(content));
       final scope = _activeScopeOf(before);
-      if (scope != null && vault.hasKey(scope)) {
+      if (scope != null && await vault.canSealScope(scope)) {
         await vault.ensureEncryptedAssets(
             scope, AttachmentStore.referencedIds(content));
         revived = await vault.sealContentAsync(content, scope);
@@ -1192,26 +1205,29 @@ class AppState extends ChangeNotifier {
     var stored = nextContent;
     String? storedRefs;
     final scope = _activeScopeOf(current);
+    final sealable = scope != null && await vault.canSealScope(scope);
     final localChanged = content != beforePlain;
     if (ContentCipher.isEncrypted(current.content) &&
         !ContentCipher.isEncrypted(nextContent) &&
         scope != null &&
-        !vault.hasKey(scope)) {
-      developer.log('skip, 无密钥不得以明文覆盖密文保留原密文, noteId: $id, scope: $scope');
+        !sealable) {
+      developer.log(
+          'skip, 无匹配当前锁的密钥不得以明文覆盖密文保留原密文, noteId: $id, scope: $scope');
       stored = current.content;
     } else if (localChanged &&
         !ContentCipher.isEncrypted(nextContent) &&
         scope != null &&
-        vault.hasKey(scope)) {
+        sealable) {
       await vault.ensureEncryptedAssets(
           scope, AttachmentStore.referencedIds(nextContent));
       stored = await vault.sealContentAsync(nextContent, scope);
       storedRefs = vault.assetKeysFor(scope, nextContent);
     } else if (localChanged &&
         scope != null &&
-        !vault.hasKey(scope) &&
+        !sealable &&
         !ContentCipher.isEncrypted(nextContent)) {
-      developer.log('skip, 锁域无密钥保存暂存明文待解锁后迁移, noteId: $id, scope: $scope');
+      developer.log(
+          'skip, 锁域无匹配当前锁的密钥保存暂存明文待解锁后迁移, noteId: $id, scope: $scope');
     }
     final saved = await db.saveNote(id, nextTitle, stored,
         coalesce: coalesce, assetRefs: storedRefs);

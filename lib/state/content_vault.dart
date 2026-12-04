@@ -23,6 +23,9 @@ class ContentVault {
   final AttachmentStore? Function() _attachments;
   final DecryptCache? Function() _disk;
   final Map<String, List<Uint8List>> _keys = {};
+  final Map<String, List<String>> _salts = {};
+  final Set<String> _assetRefetchTried = {};
+  Future<Uint8List?> Function(String assetKey)? refetchEncryptedAsset;
   final int _cacheMax;
   final int _diskMax;
   final Map<String, Uint8List> _plainAssets = {};
@@ -37,12 +40,54 @@ class ContentVault {
     if (!list.any((k) => _sameKey(k, key))) {
       list.add(key);
     }
+    final salts = _salts.putIfAbsent(scope, () => []);
+    if (!salts.contains(lock.salt)) {
+      salts.add(lock.salt);
+    }
     developer.log('done, 内容密钥已缓存(仅本次运行), scope: $scope, keyCount: ${list.length}');
   }
 
   void forget(String scope) {
     _keys.remove(scope);
+    _salts.remove(scope);
     developer.log('done, 内容密钥已清除, scope: $scope');
+  }
+
+  Future<PasswordLock?> lockForScope(String scope) async {
+    if (scope.startsWith('note:')) {
+      final note = await db.findNote(scope.substring(5));
+      final lock = PasswordLock.parse(note?.lock);
+      return lock != null && lock.active ? lock : null;
+    }
+    final notebook =
+        await db.findNotebook(scope.substring('notebook:'.length));
+    final lock = PasswordLock.parse(notebook?.lock);
+    return lock != null && lock.active ? lock : null;
+  }
+
+  bool canSeal(String scope, PasswordLock lock) {
+    final salts = _salts[scope];
+    return hasKey(scope) &&
+        salts != null &&
+        salts.isNotEmpty &&
+        salts.last == lock.salt;
+  }
+
+  Future<bool> canSealScope(String scope) async {
+    final lock = await lockForScope(scope);
+    return lock != null && canSeal(scope, lock);
+  }
+
+  Future<Uint8List?> decryptBytesNewest(String scope, Uint8List sealed) async {
+    final key = _newestKey(scope);
+    if (key == null) {
+      return null;
+    }
+    try {
+      return await ContentCipher.decryptBytesAsync(sealed, key);
+    } catch (_) {
+      return null;
+    }
   }
 
   static bool _sameKey(Uint8List a, Uint8List b) {
@@ -212,7 +257,7 @@ class ContentVault {
       if (await store.read(sha) != null) {
         continue;
       }
-      final scope = _scopeOfKey(assetKey);
+      final scope = scopeOfAssetKey(assetKey);
       final sealed = await store.readKey(assetKey);
       final plain = sealed == null || scope == null
           ? null
@@ -228,8 +273,8 @@ class ContentVault {
   }
 
   Future<void> sealScope(String scope, {String? onlyNoteId}) async {
-    if (!hasKey(scope)) {
-      developer.log('skip, 无密钥不加密, scope: $scope');
+    if (!await canSealScope(scope)) {
+      developer.log('skip, 无匹配当前锁的密钥不加密, scope: $scope');
       return;
     }
     final store = _attachments();
@@ -402,6 +447,10 @@ class ContentVault {
     if (store == null || key == null) {
       return;
     }
+    if (!await canSealScope(scope)) {
+      developer.log('skip, 缓存密钥盐与当前锁不匹配不生成加密附件副本, scope: $scope');
+      return;
+    }
     for (final sha in shas) {
       final assetKey =
           '${AttachmentStore.encPrefix}${ContentCipher.scopeDir(scope)}/$sha';
@@ -436,7 +485,7 @@ class ContentVault {
           !assetKey.endsWith('/$sha')) {
         continue;
       }
-      final scope = _scopeOfKey(assetKey);
+      final scope = scopeOfAssetKey(assetKey);
       final sealed = await store.readKey(assetKey);
       final bytes = sealed == null || scope == null
           ? null
@@ -448,7 +497,7 @@ class ContentVault {
     return null;
   }
 
-  static String? _scopeOfKey(String assetKey) {
+  static String? scopeOfAssetKey(String assetKey) {
     final parts = assetKey.split('/');
     if (parts.length != 3 || parts[0] != 'enc') {
       return null;
@@ -546,7 +595,7 @@ class ContentVault {
             _plainAssets.containsKey(assetKey)) {
           continue;
         }
-        final scope = _scopeOfKey(assetKey);
+        final scope = scopeOfAssetKey(assetKey);
         if (scope == null || !hasKey(scope)) {
           continue;
         }
@@ -561,7 +610,18 @@ class ContentVault {
         if (sealed == null) {
           continue;
         }
-        final bytes = await _decryptBytesAny(scope, sealed);
+        var bytes = await _decryptBytesAny(scope, sealed);
+        if (bytes == null &&
+            refetchEncryptedAsset != null &&
+            _assetRefetchTried.add(assetKey)) {
+          final fresh = await refetchEncryptedAsset!(assetKey);
+          if (fresh != null) {
+            bytes = await _decryptBytesAny(scope, fresh);
+          }
+          if (bytes == null) {
+            _assetRefetchTried.remove(assetKey);
+          }
+        }
         if (bytes != null) {
           _putAsset(assetKey, bytes);
           await _putDisk(assetKey, bytes);
@@ -595,7 +655,7 @@ class ContentVault {
         if (cached != null) {
           return cached;
         }
-        final scope = _scopeOfKey(assetKey);
+        final scope = scopeOfAssetKey(assetKey);
         if (scope != null && hasKey(scope)) {
           final fromDisk = await _disk()?.get(assetKey);
           if (fromDisk != null) {
@@ -606,9 +666,26 @@ class ContentVault {
           }
         }
         final sealed = await store.readKey(assetKey);
-        final bytes = sealed == null || scope == null
+        var bytes = sealed == null || scope == null
             ? null
             : await _decryptBytesAny(scope, sealed);
+        if (bytes == null &&
+            sealed != null &&
+            scope != null &&
+            refetchEncryptedAsset != null &&
+            _assetRefetchTried.add(assetKey)) {
+          final fresh = await refetchEncryptedAsset!(assetKey);
+          if (fresh != null) {
+            bytes = await _decryptBytesAny(scope, fresh);
+            if (bytes != null) {
+              developer.log(
+                  'hit, 本地加密附件为旧盐密文已回源刷新, assetKey: $assetKey, size: ${fresh.length}');
+            }
+          }
+          if (bytes == null) {
+            _assetRefetchTried.remove(assetKey);
+          }
+        }
         if (bytes != null) {
           _putAsset(assetKey, bytes);
           await _putDisk(assetKey, bytes);
@@ -644,7 +721,7 @@ class ContentVault {
 
   Future<String> sealNoteWrite(String noteId, String plain) async {
     final scope = await activeScopeFor(noteId);
-    if (scope == null || !hasKey(scope)) {
+    if (scope == null || !await canSealScope(scope)) {
       return plain;
     }
     await ensureEncryptedAssets(

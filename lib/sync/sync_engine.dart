@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../data/app_db.dart';
@@ -59,6 +60,8 @@ class SyncEngine extends ChangeNotifier {
 
   bool syncing = false;
   String? lastError;
+  final Set<String> _staleBodyBusy = {};
+  final Set<String> _assetRefetchBusy = {};
   int? lastSyncAt;
   int remoteNoteCount = 0;
   int remoteNotebookCount = 0;
@@ -519,8 +522,28 @@ class SyncEngine extends ChangeNotifier {
   Map<String, dynamic> _decode(String raw) =>
       jsonDecode(raw) as Map<String, dynamic>;
 
-  Map<String, dynamic> _stripContent(Map<String, dynamic> json) =>
-      Map<String, dynamic>.from(json)..remove('content');
+  Map<String, dynamic> _stripLocalOnly(Map<String, dynamic> json) =>
+      Map<String, dynamic>.from(json)
+        ..remove('content')
+        ..remove('assetHashes');
+
+  Future<Map<String, String>> _localEncHashes(Iterable<String> refs) async {
+    final out = <String, String>{};
+    final store = _attachments();
+    if (store == null) {
+      return out;
+    }
+    for (final id in refs) {
+      if (!id.startsWith(AttachmentStore.encPrefix)) {
+        continue;
+      }
+      final bytes = await store.readKey(id);
+      if (bytes != null) {
+        out[id] = sha256.convert(bytes).toString();
+      }
+    }
+    return out;
+  }
 
   Map<String, dynamic> _stripVolatile(Map<String, dynamic> json) =>
       Map<String, dynamic>.from(json)
@@ -563,6 +586,7 @@ class SyncEngine extends ChangeNotifier {
 
   Future<void> _pull(RemoteStore store, SyncManifest remote) async {
     final states = await db.syncStateMap();
+    final resealedNotebooks = <String>{};
     final localNotes = {
       for (final note in await db.listAllNotes()) note.id: note,
     };
@@ -677,6 +701,13 @@ class SyncEngine extends ChangeNotifier {
       }
       if (!localChanged ||
           (remoteChanged && entry.updateAt > local.updateAt)) {
+        final oldSalt = PasswordLock.parse(local.lock)?.salt;
+        final newSalt = PasswordLock.parse(entry.lock)?.salt;
+        if (oldSalt != null && newSalt != null && oldSalt != newSalt) {
+          resealedNotebooks.add(entry.id);
+          developer.log(
+              'hit, 笔记本锁盐变更本轮强制比对笔记密文, notebookId: ${entry.id}');
+        }
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
             lock: entry.lock);
@@ -718,8 +749,12 @@ class SyncEngine extends ChangeNotifier {
             lock: entry.lock,
             format: entry.format,
             assetRefs: AppDb.encodeAssetKeys(entry.assets));
-        await db.setSyncState(
-            entry.id, AppDb.syncKindNote, {...remoteMeta, 'content': content});
+        final newHashes = await _localEncHashes(entry.assets);
+        await db.setSyncState(entry.id, AppDb.syncKindNote, {
+          ...remoteMeta,
+          'content': content,
+          if (newHashes.isNotEmpty) 'assetHashes': newHashes,
+        });
         if (localTomb != null) {
           await db.removeTombstone(entry.id);
         }
@@ -731,21 +766,33 @@ class SyncEngine extends ChangeNotifier {
           AppDb.assetKeysOf(local.content, local.assetRefs).toList()..sort();
       final localMeta = _localNoteJson(local, localRefs, deviceId, deviceName);
       final fullLocal = {...localMeta, 'content': local.content};
-      final baseMeta = base == null ? null : _stripContent(base);
+      final baseMeta = base == null ? null : _stripLocalOnly(base);
+      final deviceDiverged = base != null &&
+          (base['deviceId'] != remoteMeta['deviceId'] ||
+              resealedNotebooks.contains(entry.notebookId) ||
+              PasswordLock.parse(base['lock'] as String?)?.salt !=
+                  PasswordLock.parse(remoteMeta['lock'] as String?)?.salt);
       if (base != null &&
           _samePayload(baseMeta!, remoteMeta) &&
-          local.content == base['content']) {
+          local.content == base['content'] &&
+          !deviceDiverged) {
         continue;
       }
       final remoteContent = await _readContent(store, entry.id);
       final fullRemote = {...remoteMeta, 'content': remoteContent};
       if (local.content == remoteContent &&
           _samePayload(localMeta, remoteMeta)) {
-        await db.setSyncState(entry.id, AppDb.syncKindNote, fullLocal);
+        final equalHashes = await _localEncHashes(localRefs);
+        await db.setSyncState(entry.id, AppDb.syncKindNote, {
+          ...fullRemote,
+          if (equalHashes.isNotEmpty) 'assetHashes': equalHashes,
+        });
         continue;
       }
       final localChanged = base == null || !_samePayload(base, fullLocal);
-      final remoteChanged = base == null || !_samePayload(base, fullRemote);
+      final remoteChanged = base == null ||
+          !_samePayload(baseMeta!, remoteMeta) ||
+          remoteContent != base['content'];
       if (localChanged && !remoteChanged) {
         continue;
       }
@@ -757,7 +804,11 @@ class SyncEngine extends ChangeNotifier {
             lock: entry.lock,
             format: entry.format,
             assetRefs: AppDb.encodeAssetKeys(entry.assets));
-        await db.setSyncState(entry.id, AppDb.syncKindNote, fullRemote);
+        final adoptHashes = await _localEncHashes(entry.assets);
+        await db.setSyncState(entry.id, AppDb.syncKindNote, {
+          ...fullRemote,
+          if (adoptHashes.isNotEmpty) 'assetHashes': adoptHashes,
+        });
         _stats.changedLocal = true;
         _stats.downloadedNotes++;
         developer.log('done, 笔记拉取远端更新, noteId: ${entry.id}');
@@ -803,11 +854,14 @@ class SyncEngine extends ChangeNotifier {
             AppDb.encodeAssetKeys(AttachmentStore.referencedIds(merged));
         if (mergeScope != null &&
             vault != null &&
-            vault!.hasKey(mergeScope)) {
+            await vault!.canSealScope(mergeScope)) {
           await vault!.ensureEncryptedAssets(
               mergeScope, AttachmentStore.referencedIds(merged));
           merged = await vault!.sealContentAsync(merged, mergeScope);
           mergedRefs = vault!.assetKeysFor(mergeScope, merge.autoMerged);
+        } else if (mergeScope != null) {
+          developer.log(
+              'skip, 缓存密钥盐与当前锁不匹配不做合并密封, noteId: ${entry.id}, scope: $mergeScope');
         }
         await _downloadAssets(store, remote, entry.assets);
         final mergedUpdateAt = db.clock();
@@ -830,6 +884,9 @@ class SyncEngine extends ChangeNotifier {
         }..remove('assets');
         if (mergedRefs.isNotEmpty) {
           mergedJson['assets'] = mergedRefs.split(',');
+        }
+        if (base?['assetHashes'] != null) {
+          mergedJson['assetHashes'] = base!['assetHashes'];
         }
         await db.setSyncState(entry.id, AppDb.syncKindNote, mergedJson);
         _stats.changedLocal = true;
@@ -1171,19 +1228,48 @@ class SyncEngine extends ChangeNotifier {
         continue;
       }
       final state = states[note.id];
+      final base = state == null ? null : _decode(state.baseJson);
       final localMeta = _localNoteJson(note, refs, deviceId, deviceName);
-      final fullLocal = {...localMeta, 'content': note.content};
+      final localAssetHashes = await _localEncHashes(refs);
+      final fullLocal = {
+        ...localMeta,
+        'content': note.content,
+        if (localAssetHashes.isNotEmpty) 'assetHashes': localAssetHashes,
+      };
       final existing = merged.notes[note.id];
-      final baselineMatches =
-          state != null && _samePayload(_decode(state.baseJson), fullLocal);
+      var baselineMatches = state != null && _samePayload(base!, fullLocal);
+      if (!baselineMatches && state != null) {
+        final baseMap = base!;
+        final metaEqual = baseMap['content'] == note.content &&
+            _samePayload(_stripLocalOnly(baseMap), _stripLocalOnly(fullLocal));
+        if (metaEqual) {
+          for (final assetId in refs) {
+            if (!assetId.startsWith(AttachmentStore.encPrefix)) {
+              continue;
+            }
+            final scope = ContentVault.scopeOfAssetKey(assetId);
+            final bytes = await attachments?.readKey(assetId);
+            if (scope == null || bytes == null || vault == null) {
+              continue;
+            }
+            if (await vault!.decryptBytesNewest(scope, bytes) == null) {
+              baselineMatches = true;
+              break;
+            }
+          }
+        }
+      }
       if (baselineMatches &&
           existing != null &&
           _samePayload(existing.toJson(), localMeta)) {
         merged.assets.addAll(refs);
         continue;
       }
+      final baseHashes =
+          (base?['assetHashes'] as Map?)?.cast<String, dynamic>() ?? {};
       for (final assetId in refs) {
-        if (merged.assets.contains(assetId)) {
+        final isEnc = assetId.startsWith(AttachmentStore.encPrefix);
+        if (merged.assets.contains(assetId) && !isEnc) {
           continue;
         }
         final bytes = await attachments?.readKey(assetId);
@@ -1191,6 +1277,27 @@ class SyncEngine extends ChangeNotifier {
           developer.log(
               'skip, 本地附件缺失无法上传, noteId: ${note.id}, assetId: $assetId');
           continue;
+        }
+        if (isEnc) {
+          final scope = ContentVault.scopeOfAssetKey(assetId);
+          final lock = scope == null ? null : await vault?.lockForScope(scope);
+          if (scope == null ||
+              vault == null ||
+              lock == null ||
+              !vault!.canSeal(scope, lock)) {
+            developer.log(
+                'skip, 缓存密钥盐与当前锁不匹配不推送加密附件, noteId: ${note.id}, assetId: $assetId');
+            continue;
+          }
+          if (await vault!.decryptBytesNewest(scope, bytes) == null) {
+            developer.log(
+                'skip, 本地加密附件为旧盐密文不推送, noteId: ${note.id}, assetId: $assetId');
+            continue;
+          }
+          if (merged.assets.contains(assetId) &&
+              baseHashes[assetId] == localAssetHashes[assetId]) {
+            continue;
+          }
         }
         await store.write(assetFileOf(assetId), bytes);
         merged.assets.add(assetId);
@@ -1284,6 +1391,99 @@ class SyncEngine extends ChangeNotifier {
     return vault?.plainOfAsync(text);
   }
 
+  Future<bool> refreshStaleNoteBody(String noteId) async {
+    final store = _store;
+    final v = vault;
+    if (store == null || v == null || !_staleBodyBusy.add(noteId)) {
+      return false;
+    }
+    try {
+      final note = await db.findNote(noteId);
+      if (note == null || !ContentCipher.isEncrypted(note.content)) {
+        return false;
+      }
+      final scope = ContentCipher.scopeOf(note.content);
+      if (scope == null || !v.hasKey(scope)) {
+        return false;
+      }
+      final read = await store.read(contentFileOf(noteId));
+      if (read.missing || read.object == null) {
+        return false;
+      }
+      final remote = utf8.decode(read.object!.bytes);
+      if (remote == note.content) {
+        return false;
+      }
+      if (await v.plainOfAsync(remote) == null) {
+        developer.log(
+            'skip, 远端密文也无法用缓存密钥解开不回源, noteId: $noteId');
+        return false;
+      }
+      await db.rewriteNoteContent(noteId, remote, note.assetRefs);
+      final state = (await db.syncStateMap())[noteId];
+      if (state != null) {
+        final base = _decode(state.baseJson);
+        base['content'] = remote;
+        await db.setSyncState(noteId, AppDb.syncKindNote, base);
+      }
+      developer.log('hit, 本地密文为旧盐版本已回源刷新, noteId: $noteId');
+      return true;
+    } catch (e) {
+      developer.log('fail, 回源刷新密文失败, noteId: $noteId, err: $e');
+      return false;
+    } finally {
+      _staleBodyBusy.remove(noteId);
+    }
+  }
+
+  Future<Uint8List?> refetchEncryptedAsset(String assetKey) async {
+    final store = _store;
+    final attachments = _attachments();
+    if (store == null ||
+        attachments == null ||
+        !assetKey.startsWith(AttachmentStore.encPrefix) ||
+        !_assetRefetchBusy.add(assetKey)) {
+      return null;
+    }
+    try {
+      final read = await store.read(assetFileOf(assetKey));
+      if (read.missing || read.object == null) {
+        return null;
+      }
+      final bytes = read.object!.bytes;
+      final local = await attachments.readKey(assetKey);
+      if (local != null && listEquals(local, bytes)) {
+        return null;
+      }
+      final name = await attachments.nameOfKey(assetKey) ?? assetKey;
+      await attachments.saveRaw(assetKey, bytes, name);
+      final hash = sha256.convert(bytes).toString();
+      for (final entry in (await db.syncStateMap()).entries) {
+        if (entry.value.kind != AppDb.syncKindNote) {
+          continue;
+        }
+        final json = _decode(entry.value.baseJson);
+        final assets = (json['assets'] as List?)?.cast<String>() ?? const [];
+        if (!assets.contains(assetKey)) {
+          continue;
+        }
+        final hashes =
+            ((json['assetHashes'] as Map?)?.cast<String, dynamic>() ?? {})
+              ..[assetKey] = hash;
+        json['assetHashes'] = hashes;
+        await db.setSyncState(entry.key, AppDb.syncKindNote, json);
+      }
+      developer.log(
+          'hit, 加密附件已回源覆盖本地旧盐密文, assetKey: $assetKey, size: ${bytes.length}');
+      return bytes;
+    } catch (e) {
+      developer.log('fail, 回源刷新加密附件失败, assetKey: $assetKey, err: $e');
+      return null;
+    } finally {
+      _assetRefetchBusy.remove(assetKey);
+    }
+  }
+
   Future<void> resolveConflict(String noteId, List<bool> pickLocal) async {
     final payload = await db.getConflict(noteId);
     if (payload == null) {
@@ -1339,6 +1539,12 @@ class SyncEngine extends ChangeNotifier {
       if (notebookLock != null && notebookLock.active) {
         scope = ContentCipher.notebookScope(note.notebookId);
       }
+    }
+    if (scope != null &&
+        (vault == null || !await vault!.canSealScope(scope))) {
+      developer.log(
+          'skip, 缓存密钥盐与当前锁不匹配拒绝裁决, noteId: $noteId, scope: $scope');
+      return;
     }
     if (scope != null && vault != null && vault!.hasKey(scope)) {
       await vault!
