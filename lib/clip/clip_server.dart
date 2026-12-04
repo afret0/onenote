@@ -153,7 +153,7 @@ class ClipServer {
                 sourceUrl: sourceUrl as String?);
             developer.log(
                 'done, 截图剪藏已入库, noteId: ${note.id}, notebookId: $notebookId, size: ${bytes.length}');
-            state.onClipSaved?.call(
+            state.notifyClipSaved(
                 '截图已存入「${state.notebookName(notebookId)}」：${note.title}');
             _writeJson(response, {
               'id': note.id,

@@ -164,9 +164,29 @@ class AppState extends ChangeNotifier {
   Future<void> Function()? onAppLocking;
 
   void Function(String message)? onClipSaved;
+  final List<String> _pendingClipNotices = [];
   Future<void> Function(String command)? menuCommandHandler;
   Future<void> Function()? destroyChildSpaceHandler;
   VoidCallback? switchSpaceHandler;
+
+  void notifyClipSaved(String message) {
+    final handler = onClipSaved;
+    if (handler != null) {
+      handler(message);
+    } else {
+      _pendingClipNotices.add(message);
+      developer.log('hit, 主页未挂载剪藏提示挂起, pending: ${_pendingClipNotices.length}');
+    }
+  }
+
+  List<String> takePendingClipNotices() {
+    if (_pendingClipNotices.isEmpty) {
+      return const [];
+    }
+    final pending = List<String>.of(_pendingClipNotices);
+    _pendingClipNotices.clear();
+    return pending;
+  }
 
   bool get systemLockTrusted =>
       trustSystemLock && Biometrics.systemAppLockSupported;
@@ -387,6 +407,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _leaseSweep?.cancel();
     _leaseSweep = null;
+    _pendingClipNotices.clear();
     unawaited(_clipServer?.stop());
     _clipServer = null;
     sync.removeListener(_onSyncChanged);

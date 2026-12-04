@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
+import '../lock/app_focus.dart';
 import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
 import '../richtext/markdown_codec.dart';
@@ -73,6 +74,7 @@ class _HomePageState extends State<HomePage> {
   int _searchSeq = 0;
   bool _refreshingHits = false;
   bool _creatingNote = false;
+  ForegroundWait? _clipNoticeWait;
 
   AppState get state => widget.state;
 
@@ -86,6 +88,7 @@ class _HomePageState extends State<HomePage> {
     HardwareKeyboard.instance.addHandler(_renewAppLeaseOnKey);
     GestureBinding.instance.pointerRouter
         .addGlobalRoute(_renewAppLeaseOnPointer);
+    _drainClipNotices();
   }
 
   bool _renewAppLeaseOnKey(KeyEvent event) {
@@ -106,13 +109,45 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _onClipSaved(String message) {
-    if (mounted) {
-      _snack(message);
+    if (!mounted) {
+      return;
     }
+    if (AppFocus.inForeground) {
+      _showClipNotice(message);
+      return;
+    }
+    _clipNoticeWait?.cancel();
+    final wait = AppFocus.waitUntilForeground();
+    _clipNoticeWait = wait;
+    wait.done.then((_) {
+      if (!mounted || !identical(_clipNoticeWait, wait)) {
+        return;
+      }
+      _clipNoticeWait = null;
+      _showClipNotice(message);
+    });
+  }
+
+  void _drainClipNotices() {
+    final pending = state.takePendingClipNotices();
+    for (final message in pending) {
+      _onClipSaved(message);
+    }
+  }
+
+  void _showClipNotice(String message) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text(message),
+      duration: const Duration(seconds: 10),
+    ));
   }
 
   @override
   void dispose() {
+    _clipNoticeWait?.cancel();
+    _clipNoticeWait = null;
     GestureBinding.instance.pointerRouter
         .removeGlobalRoute(_renewAppLeaseOnPointer);
     HardwareKeyboard.instance.removeHandler(_renewAppLeaseOnKey);

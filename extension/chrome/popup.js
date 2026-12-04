@@ -1,6 +1,5 @@
 const DEFAULT_PORT = 41190;
 const REQUEST_TIMEOUT_MS = 15000;
-const SCREENSHOT_TIMEOUT_MS = 180000;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
 const ui = {
@@ -153,30 +152,23 @@ async function clipShot() {
   busy = true;
   setActionsEnabled(false);
   setStatus('已连接应用', 'ok');
-  setResult(ui.result, '已进入系统截图：拖选区域后自动存入应用，按 Esc 取消');
+  setResult(
+    ui.result,
+    '已进入系统截图：拖选区域后自动存入应用，按 Esc 取消；完成后发系统通知'
+  );
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const { payload } = await api('/screenshot', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      timeoutMs: SCREENSHOT_TIMEOUT_MS,
-      body: {
+    chrome.runtime.sendMessage({
+      type: 'onenote-screenshot',
+      notebookName: ui.notebookSelect.selectedOptions[0]?.textContent || '笔记本',
+      payload: {
         notebookId: requireNotebook(),
         title: titleFor(tab),
         sourceUrl: tab && tab.url ? tab.url : undefined,
       },
     });
-    if (payload && payload.cancelled) {
-      setResult(ui.result, '已取消截图，未剪藏');
-    } else {
-      config.lastNotebookId = payload.notebookId;
-      await chrome.storage.local.set({ lastNotebookId: payload.notebookId });
-      const name = ui.notebookSelect.selectedOptions[0]?.textContent || '笔记本';
-      setResult(ui.result, `已存入「${name}」：${payload.title || '无标题'}`, 'ok');
-    }
   } catch (err) {
     setResult(ui.result, friendlyError(err), 'bad');
-  } finally {
     busy = false;
     setActionsEnabled(connected);
   }
