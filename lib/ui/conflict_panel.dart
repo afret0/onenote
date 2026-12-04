@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 
+import 'package:diff_match_patch/diff_match_patch.dart' as dmp;
 import 'package:flutter/material.dart';
 
 import '../data/content_cipher.dart';
@@ -40,6 +41,14 @@ class ConflictPanel extends StatefulWidget {
   State<ConflictPanel> createState() => _ConflictPanelState();
 }
 
+class _BlockDiff {
+  const _BlockDiff(this.local, this.remote, this.diffs);
+
+  final String local;
+  final String remote;
+  final List<dmp.Diff> diffs;
+}
+
 class _ConflictPanelState extends State<ConflictPanel> {
   late final List<Map<String, dynamic>> _segments = [
     for (final raw in (widget.payload['segments'] as List))
@@ -50,12 +59,37 @@ class _ConflictPanelState extends State<ConflictPanel> {
       if (segment['conflict'] == true) true,
   ];
   bool _resolving = false;
+  final Map<int, _BlockDiff> _diffCache = {};
 
   AppState get state => widget.state;
 
   int get _conflictCount => _pickLocal.length;
 
   String? _displayOf(String text) => state.vault.plainOf(text);
+
+  List<dmp.Diff> _diffsFor(int pickIndex, String local, String remote) {
+    final cached = _diffCache[pickIndex];
+    if (cached != null && cached.local == local && cached.remote == remote) {
+      return cached.diffs;
+    }
+    final diffs = dmp.diff(local, remote);
+    dmp.cleanupSemantic(diffs);
+    _diffCache[pickIndex] = _BlockDiff(local, remote, diffs);
+    return diffs;
+  }
+
+  List<InlineSpan> _sideSpans(List<dmp.Diff> diffs, InkTokens t,
+      {required bool localSide}) {
+    final own = localSide ? dmp.DIFF_DELETE : dmp.DIFF_INSERT;
+    return [
+      for (final d in diffs)
+        if (d.operation == dmp.DIFF_EQUAL)
+          TextSpan(text: d.text)
+        else if (d.operation == own)
+          TextSpan(
+              text: d.text, style: TextStyle(backgroundColor: t.searchMark)),
+    ];
+  }
 
   bool get _blockedByEncryption {
     for (final segment in _segments) {
@@ -108,6 +142,7 @@ class _ConflictPanelState extends State<ConflictPanel> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 880, maxHeight: 720),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
@@ -127,14 +162,44 @@ class _ConflictPanelState extends State<ConflictPanel> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(spaceLg, spaceXs, spaceLg, 0),
-              child: Text(
-                '本机 ${formatDateTime(localAt)} · $remoteDevice ${remoteAt == 0 ? '' : formatDateTime(remoteAt)}',
-                style: Theme.of(context).textTheme.labelSmall,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '本机 ${formatDateTime(localAt)} · $remoteDevice ${remoteAt == 0 ? '' : formatDateTime(remoteAt)}',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                  if (_conflictCount > 0) ...[
+                    const SizedBox(width: spaceSm),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: t.searchMark,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: spaceXs),
+                        Text('高亮 = 与另一侧不同',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(color: t.inkMuted)),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
             const SizedBox(height: spaceSm),
-            Expanded(
+            Flexible(
               child: ListView.separated(
+                shrinkWrap: true,
                 padding:
                     const EdgeInsets.fromLTRB(spaceLg, spaceSm, spaceLg, spaceSm),
                 itemCount: _segments.length,
@@ -152,8 +217,8 @@ class _ConflictPanelState extends State<ConflictPanel> {
                   return _conflictBlock(
                     t,
                     pickIndex,
-                    _displayOf(local) ?? '（加密内容，输入密码解锁后再裁决）',
-                    _displayOf(remote) ?? '（加密内容，输入密码解锁后再裁决）',
+                    _displayOf(local),
+                    _displayOf(remote),
                     remoteDevice,
                   );
                 },
@@ -225,8 +290,13 @@ class _ConflictPanelState extends State<ConflictPanel> {
     );
   }
 
-  Widget _conflictBlock(InkTokens t, int pickIndex, String local, String remote,
-      String remoteDevice) {
+  Widget _conflictBlock(InkTokens t, int pickIndex, String? local,
+      String? remote, String remoteDevice) {
+    final localText = local ?? '（加密内容，输入密码解锁后再裁决）';
+    final remoteText = remote ?? '（加密内容，输入密码解锁后再裁决）';
+    final diffs = local == null || remote == null
+        ? null
+        : _diffsFor(pickIndex, local, remote);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -238,29 +308,37 @@ class _ConflictPanelState extends State<ConflictPanel> {
                   .labelMedium
                   ?.copyWith(color: t.accentText)),
         ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: _sideCard(
-                t,
-                title: '本机',
-                text: local,
-                selected: _pickLocal[pickIndex],
-                onTap: () => setState(() => _pickLocal[pickIndex] = true),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _sideCard(
+                  t,
+                  title: '本机',
+                text: localText,
+                  spans: diffs == null
+                      ? null
+                      : _sideSpans(diffs, t, localSide: true),
+                  selected: _pickLocal[pickIndex],
+                  onTap: () => setState(() => _pickLocal[pickIndex] = true),
+                ),
               ),
-            ),
-            const SizedBox(width: spaceSm),
-            Expanded(
-              child: _sideCard(
-                t,
-                title: remoteDevice,
-                text: remote,
-                selected: !_pickLocal[pickIndex],
-                onTap: () => setState(() => _pickLocal[pickIndex] = false),
+              const SizedBox(width: spaceSm),
+              Expanded(
+                child: _sideCard(
+                  t,
+                  title: remoteDevice,
+                  text: remoteText,
+                  spans: diffs == null
+                      ? null
+                      : _sideSpans(diffs, t, localSide: false),
+                  selected: !_pickLocal[pickIndex],
+                  onTap: () => setState(() => _pickLocal[pickIndex] = false),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );
@@ -269,8 +347,15 @@ class _ConflictPanelState extends State<ConflictPanel> {
   Widget _sideCard(InkTokens t,
       {required String title,
       required String text,
+      List<InlineSpan>? spans,
       required bool selected,
       required VoidCallback onTap}) {
+    final baseStyle = TextStyle(
+      fontSize: 16,
+      height: 1.7,
+      color: t.ink,
+      fontFamily: 'JetBrainsMono',
+    );
     return MouseRegion(
       cursor: _resolving ? MouseCursor.defer : SystemMouseCursors.click,
       child: GestureDetector(
@@ -315,15 +400,12 @@ class _ConflictPanelState extends State<ConflictPanel> {
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 240),
                 child: SingleChildScrollView(
-                  child: SelectableText(
-                    text.isEmpty ? '（删除了这段内容）' : text,
-                    style: TextStyle(
-                      fontSize: 16,
-                      height: 1.7,
-                      color: t.ink,
-                      fontFamily: 'JetBrainsMono',
-                    ),
-                  ),
+                  child: text.isEmpty
+                      ? SelectableText('（删除了这段内容）', style: baseStyle)
+                      : spans == null
+                          ? SelectableText(text, style: baseStyle)
+                          : SelectableText.rich(TextSpan(children: spans),
+                              style: baseStyle),
                 ),
               ),
             ],
