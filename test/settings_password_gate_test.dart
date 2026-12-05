@@ -281,4 +281,26 @@ void main() {
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(fake.authCalls, 0);
   });
+
+  testWidgets('设置门禁绑定满3天提示必须输一次密码', (tester) async {
+    final fake = useFakeAuth();
+    final state = await seed(tester, password: 'pw-123');
+    await tester.runAsync(() async {
+      final lock = PasswordLock.parse(
+          await state.db.getSetting(AppDb.appLockKey))!;
+      await state.db.setSetting(
+          BioBinding.appKey(null),
+          '${BioBinding.fingerprint(lock)}|'
+          '${state.db.clock() - BioBinding.passwordRefreshMs - 1000}');
+    });
+    await pumpHome(tester, state);
+    await tester.tap(find.byIcon(Icons.tune));
+    await waitUntil(
+        tester, () => find.text('验证应用密码').evaluate().isNotEmpty);
+    expect(find.text(BioBinding.expiredHint), findsOneWidget);
+    expect(find.text('生物识别解锁'), findsNothing);
+    expect(fake.authCalls, 0);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+  });
 }

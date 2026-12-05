@@ -19,6 +19,7 @@ Future<String?> promptPassword(
   BuildContext context, {
   required String title,
   String? subtitle,
+  String? notice,
   required LockAttempts attempts,
   required PasswordLock lock,
   String confirmLabel = '解锁',
@@ -29,6 +30,7 @@ Future<String?> promptPassword(
     builder: (context) => _PasswordDialog(
       title: title,
       subtitle: subtitle,
+      notice: notice,
       confirmLabel: confirmLabel,
       lock: lock,
       onSubmit: (password) => attempts.verify(lock, password),
@@ -69,6 +71,7 @@ class _PasswordDialog extends StatefulWidget {
   const _PasswordDialog({
     required this.title,
     required this.subtitle,
+    required this.notice,
     required this.confirmLabel,
     required this.lock,
     required this.onSubmit,
@@ -78,6 +81,7 @@ class _PasswordDialog extends StatefulWidget {
 
   final String title;
   final String? subtitle;
+  final String? notice;
   final String confirmLabel;
   final PasswordLock lock;
   final Future<LockVerifyResult> Function(String password) onSubmit;
@@ -279,6 +283,14 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                       ?.copyWith(color: t.inkMuted)),
               const SizedBox(height: spaceMd),
             ],
+            if (widget.notice != null) ...[
+              Text(widget.notice!,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: t.accentText)),
+              const SizedBox(height: spaceMd),
+            ],
             PasswordField(
               controller: _controller,
               focusNode: _focus,
@@ -477,10 +489,11 @@ Future<bool> unlockNotebookDialog(
   final name = state.notebookName(notebookId);
   final bindKey = BioBinding.notebookKey(notebookId);
   final scope = ContentCipher.notebookScope(notebookId);
+  final bindState = await BioBinding.stateOf(state.globalDb, bindKey, lock);
   final bioAllowed = state.lockBio &&
       lock.bioAllowed &&
       state.vault.hasKey(scope) &&
-      await BioBinding.bound(state.globalDb, bindKey, lock);
+      bindState == BioBindState.bound;
   if (!context.mounted) {
     return false;
   }
@@ -489,6 +502,9 @@ Future<bool> unlockNotebookDialog(
     context,
     title: '解锁笔记本',
     subtitle: '「$name」已上锁，验证通过后本次会话内免密',
+    notice: state.lockBio && lock.bioAllowed && bindState == BioBindState.expired
+        ? BioBinding.expiredHint
+        : null,
     attempts: state.attempts,
     lock: lock,
     onBiometric: bioAllowed
@@ -533,10 +549,11 @@ Future<bool> unlockNoteDialog(
   }
   final bindKey = BioBinding.noteKey(noteId);
   final scope = ContentCipher.noteScope(noteId);
+  final bindState = await BioBinding.stateOf(state.globalDb, bindKey, lock);
   final bioAllowed = state.lockBio &&
       lock.bioAllowed &&
       state.vault.hasKey(scope) &&
-      await BioBinding.bound(state.globalDb, bindKey, lock);
+      bindState == BioBindState.bound;
   if (!context.mounted) {
     return false;
   }
@@ -545,6 +562,9 @@ Future<bool> unlockNoteDialog(
     context,
     title: '解锁笔记',
     subtitle: '「${noteDisplayTitle(note)}」已上锁，验证通过后本次会话内免密',
+    notice: state.lockBio && lock.bioAllowed && bindState == BioBindState.expired
+        ? BioBinding.expiredHint
+        : null,
     attempts: state.attempts,
     lock: lock,
     onBiometric: bioAllowed

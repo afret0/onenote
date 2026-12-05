@@ -38,6 +38,7 @@ class _LockGateState extends State<LockGate> {
   bool _obscure = true;
   bool _busy = false;
   bool _bioAvailable = false;
+  bool _bioExpired = false;
   String? _error;
   int _cooldownMs = 0;
   List<PasswordLock> _autoLocks = [];
@@ -170,9 +171,10 @@ class _LockGateState extends State<LockGate> {
     }
     final bioEnabled =
         await widget.globalDb.getSetting(AppDb.lockBioKey) != '0';
-    final bio = bioEnabled &&
-        await Biometrics.available() &&
-        await _bioTargetBound();
+    final bioReady = bioEnabled && await Biometrics.available();
+    final targetState =
+        bioReady ? await _bioTargetState() : BioBindState.unbound;
+    final bio = bioReady && targetState == BioBindState.bound;
     final autoBio =
         !widget.forcePassword && bio && await Biometrics.hasEnrolledBiometrics();
     final cooling = await _rootAttempts.cooldownRemainingMs();
@@ -184,12 +186,13 @@ class _LockGateState extends State<LockGate> {
       _preparing = false;
       _autoLocks = autoLocks;
       _bioAvailable = bio;
+      _bioExpired = bioReady && targetState == BioBindState.expired;
       if (cooling > 0) {
         _startCooldown(cooling);
       }
     });
     developer.log(
-        'done, 锁屏就绪, bioAvailable: $bio, autoBio: $autoBio, cooldownMs: $cooling');
+        'done, 锁屏就绪, bioAvailable: $bio, bioExpired: $_bioExpired, autoBio: $autoBio, cooldownMs: $cooling');
     if (autoBio) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -221,7 +224,7 @@ class _LockGateState extends State<LockGate> {
     await _bioUnlock();
   }
 
-  Future<bool> _bioTargetBound() async {
+  Future<BioBindState> _bioTargetState() async {
     final remembered =
         await widget.globalDb.getSetting(AppDb.lockBioSpaceKey) ?? '';
     var db = widget.globalDb;
@@ -232,9 +235,9 @@ class _LockGateState extends State<LockGate> {
       final lock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
       if (lock == null || !lock.active) {
         developer.log('skip, 指纹目标空间无有效锁, spaceId: $remembered');
-        return false;
+        return BioBindState.unbound;
       }
-      return await BioBinding.bound(
+      return await BioBinding.stateOf(
           widget.globalDb, BioBinding.appKey(remembered), lock);
     } finally {
       if (db != widget.globalDb) {
@@ -531,9 +534,11 @@ class _LockGateState extends State<LockGate> {
       }
       return;
     }
-    if (!await BioBinding.bound(
-        widget.globalDb, BioBinding.appKey(spaceId), lock)) {
-      developer.log('skip, 指纹绑定已失效要求先输密码, spaceId: $spaceId');
+    final bindState = await BioBinding.stateOf(
+        widget.globalDb, BioBinding.appKey(spaceId), lock);
+    if (bindState != BioBindState.bound) {
+      developer.log(
+          'skip, 指纹绑定已失效要求先输密码, spaceId: $spaceId, bindState: $bindState');
       if (db != widget.globalDb) {
         await db.close();
       }
@@ -541,7 +546,10 @@ class _LockGateState extends State<LockGate> {
         setState(() {
           _busy = false;
           _bioAvailable = false;
-          _error = '指纹绑定已失效，请输入密码';
+          _bioExpired = bindState == BioBindState.expired;
+          _error = bindState == BioBindState.expired
+              ? BioBinding.expiredHint
+              : '指纹绑定已失效，请输入密码';
         });
       }
       return;
@@ -606,7 +614,9 @@ class _LockGateState extends State<LockGate> {
                 Text(
                   _bioAvailable
                       ? '输入密码或用已绑定的指纹解锁'
-                      : '输入密码解锁，输对一次后本机可用指纹',
+                      : _bioExpired
+                          ? BioBinding.expiredHint
+                          : '输入密码解锁，输对一次后本机可用指纹',
                   textAlign: TextAlign.center,
                   style: Theme.of(context)
                       .textTheme

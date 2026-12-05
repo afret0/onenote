@@ -1025,4 +1025,27 @@ void main() {
           isFalse);
     });
   });
+
+  testWidgets('绑定满3天锁屏提示必须输一次密码且不自动弹指纹',
+      (WidgetTester tester) async {
+    final fake = FakeLocalAuth(enrolled: const [BiometricType.fingerprint]);
+    LocalAuthPlatform.instance = fake;
+    final db = track(AppDb(NativeDatabase.memory()));
+    await tester.runAsync(() async {
+      final lock = PasswordLock.create('pass', 1000);
+      await db.setSetting(AppDb.appLockKey, lock.encode());
+      await db.setSetting(
+          BioBinding.appKey(null),
+          '${BioBinding.fingerprint(lock)}|'
+          '${db.clock() - BioBinding.passwordRefreshMs - 1000}');
+    });
+    AppDb? entered;
+    await pumpGateRaw(tester, db, (d, s) => entered = d);
+    await pumpUntil(
+        tester, () => find.text('onenote 已锁定').evaluate().isNotEmpty);
+    expect(entered, isNull);
+    expect(fake.authCalls, 0);
+    expect(find.text(BioBinding.expiredHint), findsOneWidget);
+    expect(find.text('生物识别解锁'), findsNothing);
+  });
 }

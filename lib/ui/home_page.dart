@@ -559,8 +559,8 @@ class _HomePageState extends State<HomePage> {
     final lock = state.appLock;
     if (!state.systemLockTrusted && lock != null && lock.active) {
       final bindKey = BioBinding.appKey(state.spaceId);
-      final bioAllowed = state.lockBio &&
-          await BioBinding.bound(state.globalDb, bindKey, lock);
+      final bindState = await BioBinding.stateOf(state.globalDb, bindKey, lock);
+      final bioAllowed = state.lockBio && bindState == BioBindState.bound;
       if (!mounted) {
         return;
       }
@@ -569,6 +569,9 @@ class _HomePageState extends State<HomePage> {
         context,
         title: '验证应用密码',
         subtitle: '进入设置前验证',
+        notice: state.lockBio && bindState == BioBindState.expired
+            ? BioBinding.expiredHint
+            : null,
         attempts: state.attempts,
         lock: lock,
         confirmLabel: '验证',
