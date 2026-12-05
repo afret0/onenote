@@ -374,4 +374,49 @@ void main() {
     expect(ContentCipher.isEncrypted(stored.content), isTrue);
     expect(state.vault.plainOf(stored.content), 'trash secret');
   });
+
+  test('锁定笔记不解锁也能搜到 H1–H3 标题, 正文与 H4 搜不到', () async {
+    final nb = await db.createNotebook('work');
+    const body =
+        '# alpha-head\n## beta-head\n### gamma-head\n#### delta-head\n\nepsilon-body 秘密\n';
+    final note = await seed(nb, 'plain-title', body);
+    await state.refresh();
+    await state.setNotePassword(note.id, 'note-pass');
+    await state.lockApp();
+
+    expect((await state.search('alpha')).map((n) => n.id), [note.id]);
+    expect((await state.search('beta')).map((n) => n.id), [note.id]);
+    expect((await state.search('gamma')).map((n) => n.id), [note.id]);
+    expect(await state.search('delta'), isEmpty);
+    expect(await state.search('epsilon'), isEmpty);
+
+    final restarted = AppState(db);
+    addTearDown(restarted.dispose);
+    await restarted.init();
+    expect((await restarted.search('gamma')).map((n) => n.id), [note.id]);
+    expect(await restarted.search('epsilon'), isEmpty);
+
+    final lock = restarted.noteLock(note.id)!;
+    await restarted.rememberContentKey('note:${note.id}', 'note-pass', lock);
+    restarted.grantNoteUnlock(note.id);
+    expect((await restarted.search('epsilon')).map((n) => n.id), [note.id]);
+  });
+
+  test('老密文笔记首次解锁补齐标题索引, 重新上锁后标题仍可搜', () async {
+    final nb = await db.createNotebook('work');
+    final note = await seed(nb, 't', '## zeta-head\n\nomega-body');
+    await state.refresh();
+    await state.setNotebookPassword(nb.id, 'nb-pass');
+    await db.setNoteHeadingIndex(note.id, '');
+    await state.lockApp();
+    expect(await state.search('zeta'), isEmpty);
+
+    final lock = state.notebookLock(nb.id)!;
+    await state.rememberContentKey('notebook:${nb.id}', 'nb-pass', lock);
+    expect((await db.getNote(note.id)).headingIndex, contains('zeta-head'));
+
+    await state.lockApp();
+    expect((await state.search('zeta')).map((n) => n.id), [note.id]);
+    expect(await state.search('omega'), isEmpty);
+  });
 }

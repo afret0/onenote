@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'attachment_store.dart';
 import 'content_cipher.dart';
+import 'markdown_headings.dart';
 
 part 'app_db.g.dart';
 
@@ -67,6 +68,7 @@ class Notes extends Table {
   TextColumn get content => text()();
   TextColumn get format => text().withDefault(const Constant('markdown'))();
   TextColumn get assetRefs => text().withDefault(const Constant(''))();
+  TextColumn get headingIndex => text().withDefault(const Constant(''))();
   IntColumn get sortKey => integer().nullable()();
   TextColumn get lock => text().nullable()();
   IntColumn get createAt => integer()();
@@ -250,7 +252,7 @@ class AppDb extends _$AppDb {
   static String spaceDbName(String spaceId) => 'onenote_space_$spaceId';
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -303,6 +305,23 @@ class AppDb extends _$AppDb {
           if (from < 8) {
             await _addColumnIfAbsent(m, notes, notes.assetRefs);
             await _addColumnIfAbsent(m, noteVersions, noteVersions.assetRefs);
+          }
+          if (from < 9) {
+            await _addColumnIfAbsent(m, notes, notes.headingIndex);
+            var filled = 0;
+            for (final row in await select(notes).get()) {
+              if (ContentCipher.isEncrypted(row.content)) {
+                continue;
+              }
+              final text = markdownHeadingSearchText(row.content);
+              if (text.isEmpty) {
+                continue;
+              }
+              await (update(notes)..where((t) => t.id.equals(row.id)))
+                  .write(NotesCompanion(headingIndex: Value(text)));
+              filled++;
+            }
+            developer.log('done, v9 迁移回填明文笔记标题索引, filled: $filled');
           }
         },
       );
@@ -476,6 +495,9 @@ class AppDb extends _$AppDb {
         content: content,
         format: Value(format),
         assetRefs: Value(refs),
+        headingIndex: Value(ContentCipher.isEncrypted(content)
+            ? ''
+            : markdownHeadingSearchText(content)),
         sortKey: Value(sortKey),
         createAt: now,
         updateAt: now));
@@ -519,6 +541,9 @@ class AppDb extends _$AppDb {
         title: Value(title),
         content: Value(content),
         assetRefs: Value(refs),
+        headingIndex: ContentCipher.isEncrypted(content)
+            ? const Value.absent()
+            : Value(markdownHeadingSearchText(content)),
         updateAt: Value(now)));
     final latest = await (select(noteVersions)
           ..where((t) => t.noteId.equals(id))
@@ -562,7 +587,11 @@ class AppDb extends _$AppDb {
   Future<void> rewriteNoteContent(
       String id, String content, String assetRefs) async {
     await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
-        content: Value(content), assetRefs: Value(assetRefs)));
+        content: Value(content),
+        assetRefs: Value(assetRefs),
+        headingIndex: ContentCipher.isEncrypted(content)
+            ? const Value.absent()
+            : Value(markdownHeadingSearchText(content))));
     developer.log('done, 笔记内容表示已重写(加密/解密不记版本不改时间), noteId: $id, encrypted: ${ContentCipher.isEncrypted(content)}');
   }
 
@@ -574,6 +603,11 @@ class AppDb extends _$AppDb {
   }
 
   Future<List<NoteVersion>> allVersions() => select(noteVersions).get();
+
+  Future<void> setNoteHeadingIndex(String id, String text) async {
+    await (update(notes)..where((t) => t.id.equals(id)))
+        .write(NotesCompanion(headingIndex: Value(text)));
+  }
 
   Future<List<Note>> listEncryptedNotes() => (select(notes)
         ..where((t) => t.deletedAt.isNull())
@@ -868,7 +902,8 @@ class AppDb extends _$AppDb {
       ..where((t) => t.deletedAt.isNull())
       ..where((t) =>
           t.title.like(pattern, escapeChar: '\\') |
-          t.content.like(pattern, escapeChar: '\\'))
+          t.content.like(pattern, escapeChar: '\\') |
+          t.headingIndex.like(pattern, escapeChar: '\\'))
       ..orderBy([(t) => OrderingTerm.desc(t.updateAt)]);
     if (scope.isNotEmpty) {
       selection.where((t) => t.notebookId.isIn(scope));

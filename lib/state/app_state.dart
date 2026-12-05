@@ -1472,10 +1472,12 @@ class AppState extends ChangeNotifier {
         await db.searchNotes(query, scope, excludedNotes: excluded);
     final folded = _asciiFold(query);
     bool titleHit(Note note) => _asciiFold(note.title).contains(folded);
+    bool lockedHit(Note note) =>
+        titleHit(note) || _asciiFold(note.headingIndex).contains(folded);
     final result = <Note>[];
     for (final note in hits) {
       if (isNoteLocked(note.id)) {
-        if (titleHit(note)) {
+        if (lockedHit(note)) {
           result.add(note);
         }
         continue;
@@ -1504,7 +1506,7 @@ class AppState extends ChangeNotifier {
         continue;
       }
       if (isNoteLocked(note.id)) {
-        if (titleHit(note)) {
+        if (lockedHit(note)) {
           result.add(note);
         }
         continue;

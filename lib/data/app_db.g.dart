@@ -522,6 +522,18 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _headingIndexMeta = const VerificationMeta(
+    'headingIndex',
+  );
+  @override
+  late final GeneratedColumn<String> headingIndex = GeneratedColumn<String>(
+    'heading_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _sortKeyMeta = const VerificationMeta(
     'sortKey',
   );
@@ -583,6 +595,7 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     content,
     format,
     assetRefs,
+    headingIndex,
     sortKey,
     lock,
     createAt,
@@ -640,6 +653,15 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
       context.handle(
         _assetRefsMeta,
         assetRefs.isAcceptableOrUnknown(data['asset_refs']!, _assetRefsMeta),
+      );
+    }
+    if (data.containsKey('heading_index')) {
+      context.handle(
+        _headingIndexMeta,
+        headingIndex.isAcceptableOrUnknown(
+          data['heading_index']!,
+          _headingIndexMeta,
+        ),
       );
     }
     if (data.containsKey('sort_key')) {
@@ -709,6 +731,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         DriftSqlType.string,
         data['${effectivePrefix}asset_refs'],
       )!,
+      headingIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}heading_index'],
+      )!,
       sortKey: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}sort_key'],
@@ -745,6 +771,7 @@ class Note extends DataClass implements Insertable<Note> {
   final String content;
   final String format;
   final String assetRefs;
+  final String headingIndex;
   final int? sortKey;
   final String? lock;
   final int createAt;
@@ -757,6 +784,7 @@ class Note extends DataClass implements Insertable<Note> {
     required this.content,
     required this.format,
     required this.assetRefs,
+    required this.headingIndex,
     this.sortKey,
     this.lock,
     required this.createAt,
@@ -772,6 +800,7 @@ class Note extends DataClass implements Insertable<Note> {
     map['content'] = Variable<String>(content);
     map['format'] = Variable<String>(format);
     map['asset_refs'] = Variable<String>(assetRefs);
+    map['heading_index'] = Variable<String>(headingIndex);
     if (!nullToAbsent || sortKey != null) {
       map['sort_key'] = Variable<int>(sortKey);
     }
@@ -794,6 +823,7 @@ class Note extends DataClass implements Insertable<Note> {
       content: Value(content),
       format: Value(format),
       assetRefs: Value(assetRefs),
+      headingIndex: Value(headingIndex),
       sortKey: sortKey == null && nullToAbsent
           ? const Value.absent()
           : Value(sortKey),
@@ -818,6 +848,7 @@ class Note extends DataClass implements Insertable<Note> {
       content: serializer.fromJson<String>(json['content']),
       format: serializer.fromJson<String>(json['format']),
       assetRefs: serializer.fromJson<String>(json['assetRefs']),
+      headingIndex: serializer.fromJson<String>(json['headingIndex']),
       sortKey: serializer.fromJson<int?>(json['sortKey']),
       lock: serializer.fromJson<String?>(json['lock']),
       createAt: serializer.fromJson<int>(json['createAt']),
@@ -835,6 +866,7 @@ class Note extends DataClass implements Insertable<Note> {
       'content': serializer.toJson<String>(content),
       'format': serializer.toJson<String>(format),
       'assetRefs': serializer.toJson<String>(assetRefs),
+      'headingIndex': serializer.toJson<String>(headingIndex),
       'sortKey': serializer.toJson<int?>(sortKey),
       'lock': serializer.toJson<String?>(lock),
       'createAt': serializer.toJson<int>(createAt),
@@ -850,6 +882,7 @@ class Note extends DataClass implements Insertable<Note> {
     String? content,
     String? format,
     String? assetRefs,
+    String? headingIndex,
     Value<int?> sortKey = const Value.absent(),
     Value<String?> lock = const Value.absent(),
     int? createAt,
@@ -862,6 +895,7 @@ class Note extends DataClass implements Insertable<Note> {
     content: content ?? this.content,
     format: format ?? this.format,
     assetRefs: assetRefs ?? this.assetRefs,
+    headingIndex: headingIndex ?? this.headingIndex,
     sortKey: sortKey.present ? sortKey.value : this.sortKey,
     lock: lock.present ? lock.value : this.lock,
     createAt: createAt ?? this.createAt,
@@ -878,6 +912,9 @@ class Note extends DataClass implements Insertable<Note> {
       content: data.content.present ? data.content.value : this.content,
       format: data.format.present ? data.format.value : this.format,
       assetRefs: data.assetRefs.present ? data.assetRefs.value : this.assetRefs,
+      headingIndex: data.headingIndex.present
+          ? data.headingIndex.value
+          : this.headingIndex,
       sortKey: data.sortKey.present ? data.sortKey.value : this.sortKey,
       lock: data.lock.present ? data.lock.value : this.lock,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
@@ -895,6 +932,7 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('content: $content, ')
           ..write('format: $format, ')
           ..write('assetRefs: $assetRefs, ')
+          ..write('headingIndex: $headingIndex, ')
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
@@ -912,6 +950,7 @@ class Note extends DataClass implements Insertable<Note> {
     content,
     format,
     assetRefs,
+    headingIndex,
     sortKey,
     lock,
     createAt,
@@ -928,6 +967,7 @@ class Note extends DataClass implements Insertable<Note> {
           other.content == this.content &&
           other.format == this.format &&
           other.assetRefs == this.assetRefs &&
+          other.headingIndex == this.headingIndex &&
           other.sortKey == this.sortKey &&
           other.lock == this.lock &&
           other.createAt == this.createAt &&
@@ -942,6 +982,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<String> content;
   final Value<String> format;
   final Value<String> assetRefs;
+  final Value<String> headingIndex;
   final Value<int?> sortKey;
   final Value<String?> lock;
   final Value<int> createAt;
@@ -955,6 +996,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.content = const Value.absent(),
     this.format = const Value.absent(),
     this.assetRefs = const Value.absent(),
+    this.headingIndex = const Value.absent(),
     this.sortKey = const Value.absent(),
     this.lock = const Value.absent(),
     this.createAt = const Value.absent(),
@@ -969,6 +1011,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     required String content,
     this.format = const Value.absent(),
     this.assetRefs = const Value.absent(),
+    this.headingIndex = const Value.absent(),
     this.sortKey = const Value.absent(),
     this.lock = const Value.absent(),
     required int createAt,
@@ -988,6 +1031,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<String>? content,
     Expression<String>? format,
     Expression<String>? assetRefs,
+    Expression<String>? headingIndex,
     Expression<int>? sortKey,
     Expression<String>? lock,
     Expression<int>? createAt,
@@ -1002,6 +1046,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (content != null) 'content': content,
       if (format != null) 'format': format,
       if (assetRefs != null) 'asset_refs': assetRefs,
+      if (headingIndex != null) 'heading_index': headingIndex,
       if (sortKey != null) 'sort_key': sortKey,
       if (lock != null) 'lock': lock,
       if (createAt != null) 'create_at': createAt,
@@ -1018,6 +1063,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Value<String>? content,
     Value<String>? format,
     Value<String>? assetRefs,
+    Value<String>? headingIndex,
     Value<int?>? sortKey,
     Value<String?>? lock,
     Value<int>? createAt,
@@ -1032,6 +1078,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       content: content ?? this.content,
       format: format ?? this.format,
       assetRefs: assetRefs ?? this.assetRefs,
+      headingIndex: headingIndex ?? this.headingIndex,
       sortKey: sortKey ?? this.sortKey,
       lock: lock ?? this.lock,
       createAt: createAt ?? this.createAt,
@@ -1061,6 +1108,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     }
     if (assetRefs.present) {
       map['asset_refs'] = Variable<String>(assetRefs.value);
+    }
+    if (headingIndex.present) {
+      map['heading_index'] = Variable<String>(headingIndex.value);
     }
     if (sortKey.present) {
       map['sort_key'] = Variable<int>(sortKey.value);
@@ -1092,6 +1142,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('content: $content, ')
           ..write('format: $format, ')
           ..write('assetRefs: $assetRefs, ')
+          ..write('headingIndex: $headingIndex, ')
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
@@ -2910,6 +2961,7 @@ typedef $$NotesTableCreateCompanionBuilder = NotesCompanion Function({
   required String content,
   Value<String> format,
   Value<String> assetRefs,
+  Value<String> headingIndex,
   Value<int?> sortKey,
   Value<String?> lock,
   required int createAt,
@@ -2924,6 +2976,7 @@ typedef $$NotesTableUpdateCompanionBuilder = NotesCompanion Function({
   Value<String> content,
   Value<String> format,
   Value<String> assetRefs,
+  Value<String> headingIndex,
   Value<int?> sortKey,
   Value<String?> lock,
   Value<int> createAt,
@@ -3002,6 +3055,11 @@ class $$NotesTableFilterComposer extends Composer<_$AppDb, $NotesTable> {
 
   ColumnFilters<String> get assetRefs => $composableBuilder(
     column: $table.assetRefs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get headingIndex => $composableBuilder(
+    column: $table.headingIndex,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3112,6 +3170,11 @@ class $$NotesTableOrderingComposer extends Composer<_$AppDb, $NotesTable> {
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get headingIndex => $composableBuilder(
+    column: $table.headingIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get sortKey => $composableBuilder(
     column: $table.sortKey,
     builder: (column) => ColumnOrderings(column),
@@ -3183,6 +3246,11 @@ class $$NotesTableAnnotationComposer extends Composer<_$AppDb, $NotesTable> {
 
   GeneratedColumn<String> get assetRefs =>
       $composableBuilder(column: $table.assetRefs, builder: (column) => column);
+
+  GeneratedColumn<String> get headingIndex => $composableBuilder(
+    column: $table.headingIndex,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get sortKey =>
       $composableBuilder(column: $table.sortKey, builder: (column) => column);
@@ -3282,6 +3350,7 @@ class $$NotesTableTableManager
                 Value<String> content = const Value.absent(),
                 Value<String> format = const Value.absent(),
                 Value<String> assetRefs = const Value.absent(),
+                Value<String> headingIndex = const Value.absent(),
                 Value<int?> sortKey = const Value.absent(),
                 Value<String?> lock = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
@@ -3295,6 +3364,7 @@ class $$NotesTableTableManager
                 content: content,
                 format: format,
                 assetRefs: assetRefs,
+                headingIndex: headingIndex,
                 sortKey: sortKey,
                 lock: lock,
                 createAt: createAt,
@@ -3310,6 +3380,7 @@ class $$NotesTableTableManager
                 required String content,
                 Value<String> format = const Value.absent(),
                 Value<String> assetRefs = const Value.absent(),
+                Value<String> headingIndex = const Value.absent(),
                 Value<int?> sortKey = const Value.absent(),
                 Value<String?> lock = const Value.absent(),
                 required int createAt,
@@ -3323,6 +3394,7 @@ class $$NotesTableTableManager
                 content: content,
                 format: format,
                 assetRefs: assetRefs,
+                headingIndex: headingIndex,
                 sortKey: sortKey,
                 lock: lock,
                 createAt: createAt,

@@ -6,6 +6,7 @@ import '../data/app_db.dart';
 import '../data/attachment_store.dart';
 import '../data/content_cipher.dart';
 import '../data/decrypt_cache.dart';
+import '../data/markdown_headings.dart';
 import '../data/password_lock.dart';
 
 class ContentVault {
@@ -45,6 +46,27 @@ class ContentVault {
       salts.add(lock.salt);
     }
     developer.log('done, 内容密钥已缓存(仅本次运行), scope: $scope, keyCount: ${list.length}');
+    await _warmHeadingIndexes(scope);
+  }
+
+  Future<void> _warmHeadingIndexes(String scope) async {
+    var warmed = 0;
+    for (final note in await _memberNotes(scope)) {
+      if (note.headingIndex.isNotEmpty ||
+          !ContentCipher.isEncrypted(note.content)) {
+        continue;
+      }
+      final plain = await plainOfAsync(note.content);
+      if (plain == null) {
+        continue;
+      }
+      await db.setNoteHeadingIndex(note.id, markdownHeadingSearchText(plain));
+      warmed++;
+    }
+    if (warmed > 0) {
+      developer.log(
+          'done, 加密笔记标题索引已补齐(仅本机不同步), scope: $scope, warmed: $warmed');
+    }
   }
 
   void forget(String scope) {
