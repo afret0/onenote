@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
@@ -25,6 +26,7 @@ class ContentVault {
   final DecryptCache? Function() _disk;
   final Map<String, List<Uint8List>> _keys = {};
   final Map<String, List<String>> _salts = {};
+  final Map<String, ({String salt, Uint8List key})> _newest = {};
   final Set<String> _assetRefetchTried = {};
   Future<Uint8List?> Function(String assetKey)? refetchEncryptedAsset;
   final int _cacheMax;
@@ -37,16 +39,54 @@ class ContentVault {
 
   Future<void> remember(String scope, String password, PasswordLock lock) async {
     final key = await ContentCipher.deriveKeyAsync(password, lock.salt);
+    _addKey(scope, lock.salt, key);
+    developer.log(
+        'done, 内容密钥已缓存(仅本次运行), scope: $scope, keyCount: ${_keys[scope]?.length ?? 0}');
+    await _warmHeadingIndexes(scope);
+  }
+
+  void _addKey(String scope, String salt, Uint8List key) {
     final list = _keys.putIfAbsent(scope, () => []);
     if (!list.any((k) => _sameKey(k, key))) {
       list.add(key);
     }
     final salts = _salts.putIfAbsent(scope, () => []);
-    if (!salts.contains(lock.salt)) {
-      salts.add(lock.salt);
+    if (!salts.contains(salt)) {
+      salts.add(salt);
     }
-    developer.log('done, 内容密钥已缓存(仅本次运行), scope: $scope, keyCount: ${list.length}');
+    _newest[scope] = (salt: salt, key: key);
+  }
+
+  String? custodyPayload(String scope) {
+    final newest = _newest[scope];
+    if (newest == null) {
+      return null;
+    }
+    return '${newest.salt}|${base64.encode(newest.key)}';
+  }
+
+  Future<bool> restoreCustodyKey(String scope, String payload) async {
+    final sep = payload.indexOf('|');
+    if (sep <= 0) {
+      developer.log('skip, 托管密钥格式非法缺盐分隔, scope: $scope');
+      return false;
+    }
+    final Uint8List key;
+    try {
+      key = base64.decode(payload.substring(sep + 1));
+    } catch (err) {
+      developer.log('skip, 托管密钥非法 base64 丢弃, scope: $scope, err: $err');
+      return false;
+    }
+    if (key.length != ContentCipher.keyBytes) {
+      developer.log(
+          'skip, 托管密钥长度不符丢弃, scope: $scope, bytes: ${key.length}, 需要: ${ContentCipher.keyBytes}');
+      return false;
+    }
+    _addKey(scope, payload.substring(0, sep), key);
+    developer.log('done, 托管密钥已装回本次运行, scope: $scope');
     await _warmHeadingIndexes(scope);
+    return true;
   }
 
   Future<void> _warmHeadingIndexes(String scope) async {
@@ -72,6 +112,7 @@ class ContentVault {
   void forget(String scope) {
     _keys.remove(scope);
     _salts.remove(scope);
+    _newest.remove(scope);
     developer.log('done, 内容密钥已清除, scope: $scope');
   }
 

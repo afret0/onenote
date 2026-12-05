@@ -6,11 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_auth_platform_interface/local_auth_platform_interface.dart';
 import 'package:onenote/data/app_db.dart';
+import 'package:onenote/data/content_cipher.dart';
 import 'package:onenote/lock/bio_binding.dart';
+import 'package:onenote/lock/key_custody.dart';
 import 'package:onenote/state/app_state.dart';
 import 'package:onenote/ui/password_prompts.dart';
 import 'package:onenote/ui/theme.dart';
 
+import 'fake_key_custody.dart';
 import 'fake_local_auth.dart';
 
 void main() {
@@ -256,6 +259,79 @@ void main() {
     await waitUntil(tester, () => opened != null);
     expect(opened, isTrue);
     expect(fake.authCalls, 1);
+    await tester.runAsync(() async {
+      await state.lockApp();
+    });
+    await tester.pump();
+  });
+
+  testWidgets('重启后内存无密钥, 系统托管有密钥仍自动弹指纹并装回密钥', (tester) async {
+    final fake = useFakeAuth();
+    final custody = FakeKeyCustody();
+    KeyCustody.instance = custody;
+    addTearDown(() => KeyCustody.instance = KeyCustody());
+    final (state, nbId) = await seed(tester);
+    final scope = ContentCipher.notebookScope(nbId);
+    await tester.runAsync(() async {
+      await state.setNotebookPassword(nbId, 'nb-pass', bioAllowed: true);
+      await BioBinding.bind(state.db, BioBinding.notebookKey(nbId),
+          state.notebookLock(nbId)!);
+      state.vault.forget(scope);
+      await state.lockApp();
+    });
+    expect(custody.items.keys, contains('root/$scope'));
+    expect(state.vault.hasKey(scope), isFalse);
+
+    bool? opened;
+    await pumpHost(tester, state,
+        (context) => unlockNotebookDialog(context, state, nbId), (ok) {
+      opened = ok;
+    });
+    await tester.tap(find.text('打开'));
+    await waitUntil(tester, () => opened != null);
+    expect(opened, isTrue);
+    expect(fake.authCalls, 1);
+    expect(state.vault.hasKey(scope), isTrue);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await state.lockApp();
+    });
+    await tester.pump();
+  });
+
+  testWidgets('系统托管取不回密钥时指纹不放行, 回落输密码', (tester) async {
+    final fake = useFakeAuth();
+    final custody = FakeKeyCustody();
+    KeyCustody.instance = custody;
+    addTearDown(() => KeyCustody.instance = KeyCustody());
+    final (state, nbId) = await seed(tester);
+    final scope = ContentCipher.notebookScope(nbId);
+    await tester.runAsync(() async {
+      await state.setNotebookPassword(nbId, 'nb-pass', bioAllowed: true);
+      await BioBinding.bind(state.db, BioBinding.notebookKey(nbId),
+          state.notebookLock(nbId)!);
+      state.vault.forget(scope);
+      custody.failTake = true;
+      await state.lockApp();
+    });
+
+    bool? opened;
+    await pumpHost(tester, state,
+        (context) => unlockNotebookDialog(context, state, nbId), (ok) {
+      opened = ok;
+    });
+    await tester.tap(find.text('打开'));
+    await waitUntil(tester, () => fake.authCalls > 0);
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+    });
+    expect(opened, isNull);
+    expect(fake.authCalls, 1);
+    expect(state.vault.hasKey(scope), isFalse);
+    await enterAndWait(tester, 'nb-pass', () => opened != null);
+    expect(opened, isTrue);
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await state.lockApp();
     });

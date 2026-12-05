@@ -17,6 +17,7 @@ class ContentCipherException implements Exception {
 
 class ContentCipher {
   static const prefix = 'enc:v1:';
+  static const keyBytes = 32;
   static const _nonceBytes = 12;
   static const _tagBits = 128;
   static final RegExp _envelope =
@@ -46,12 +47,12 @@ class ContentCipher {
       ..init(Argon2Parameters(
         Argon2Parameters.ARGON2_id,
         salt,
-        desiredKeyLength: 32,
+        desiredKeyLength: keyBytes,
         iterations: 2,
         memory: 19456,
         lanes: 1,
       ));
-    final out = Uint8List(32);
+    final out = Uint8List(keyBytes);
     generator.deriveKey(
         Uint8List.fromList(utf8.encode(password)), 0, out, 0);
     return out;

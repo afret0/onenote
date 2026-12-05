@@ -21,6 +21,7 @@ import '../data/font_store.dart';
 import '../data/password_lock.dart';
 import '../lock/bio_binding.dart';
 import '../lock/biometrics.dart';
+import '../lock/key_custody.dart';
 import '../richtext/markdown_codec.dart';
 import '../sync/diff3.dart';
 import '../sync/remote_store.dart';
@@ -709,6 +710,7 @@ class AppState extends ChangeNotifier {
     await vault.remember(scope, password, lock);
     await db.setNotebookLock(id, lock.encode());
     await BioBinding.clear(globalDb, BioBinding.notebookKey(id));
+    await _persistCustody(scope, lock);
     await vault.resealScope(scope);
     await vault.sealScope(scope);
     await refresh();
@@ -722,6 +724,7 @@ class AppState extends ChangeNotifier {
     await vault.unsealScope(scope);
     await db.setNotebookLock(id, null);
     await BioBinding.clear(globalDb, BioBinding.notebookKey(id));
+    await KeyCustody.instance.drop(_custodyAccount(scope));
     _unlockUntil.remove('$_notebookScopePrefix$id');
     await refresh();
     _pushAfterWrite('removeNotebookPassword');
@@ -736,6 +739,7 @@ class AppState extends ChangeNotifier {
     await vault.remember(scope, password, lock);
     await db.setNoteLock(id, lock.encode());
     await BioBinding.clear(globalDb, BioBinding.noteKey(id));
+    await _persistCustody(scope, lock);
     await vault.resealScope(scope);
     await vault.sealScope(scope);
     await refresh();
@@ -749,6 +753,7 @@ class AppState extends ChangeNotifier {
     await vault.unsealScope(scope);
     await db.setNoteLock(id, null);
     await BioBinding.clear(globalDb, BioBinding.noteKey(id));
+    await KeyCustody.instance.drop(_custodyAccount(scope));
     _unlockUntil.remove('note:$id');
     await refresh();
     _pushAfterWrite('removeNotePassword');
@@ -758,6 +763,43 @@ class AppState extends ChangeNotifier {
       String scope, String password, PasswordLock lock) async {
     await vault.remember(scope, password, lock);
     await vault.sealScope(scope);
+    await _persistCustody(scope, lock);
+  }
+
+  String _custodyAccount(String scope) => '${spaceId ?? 'root'}/$scope';
+
+  Future<void> _persistCustody(String scope, PasswordLock lock) async {
+    final account = _custodyAccount(scope);
+    if (!lock.bioAllowed) {
+      developer.log('skip, 该锁未允许指纹不托管密钥, scope: $scope');
+      await KeyCustody.instance.drop(account);
+      return;
+    }
+    final payload = vault.custodyPayload(scope);
+    if (payload == null) {
+      developer.log('skip, 本次运行无密钥可托管, scope: $scope');
+      return;
+    }
+    await KeyCustody.instance.put(account, payload);
+  }
+
+  Future<bool> hasContentKey(String scope) async =>
+      vault.hasKey(scope) || await KeyCustody.instance.has(_custodyAccount(scope));
+
+  Future<bool> restoreContentKey(String scope) async {
+    if (vault.hasKey(scope)) {
+      return true;
+    }
+    final payload = await KeyCustody.instance.take(_custodyAccount(scope));
+    if (payload == null) {
+      developer.log('skip, 系统无托管密钥需输一次密码, scope: $scope');
+      return false;
+    }
+    if (!await vault.restoreCustodyKey(scope, payload)) {
+      return false;
+    }
+    await vault.sealScope(scope);
+    return true;
   }
 
   Future<Note?> noteForView(String noteId) async {
@@ -905,6 +947,7 @@ class AppState extends ChangeNotifier {
     await sync.destroyPrivacySpaceData(ref.id);
     await (await DecryptCache.open(spaceId: ref.id)).wipeAll();
     await BioBinding.clear(globalDb, BioBinding.appKey(ref.id));
+    await KeyCustody.instance.dropSpace('${ref.id}/');
     final cleared = PrivacySpaceRef.clearedAt(db.clock());
     await db.setSetting(AppDb.privacySpaceKey, cleared.encode());
     privacyRef = cleared;
@@ -1084,6 +1127,8 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('deleteNotebook');
     await db.deleteNotebook(id);
     lastOpenNote.remove(id);
+    await KeyCustody.instance
+        .drop(_custodyAccount(ContentCipher.notebookScope(id)));
     await db.clearLastOpenNote(id);
     searchNoteExclusions.remove(id);
     await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
@@ -1375,6 +1420,7 @@ class AppState extends ChangeNotifier {
     await _pullBeforeWrite('hardDeleteNote');
     await db.hardDeleteNote(id);
     await db.addTombstone(id, AppDb.syncKindNote);
+    await KeyCustody.instance.drop(_custodyAccount(ContentCipher.noteScope(id)));
     await _pruneSearchExclusions({id});
     if (openNoteId == id) {
       openNoteId = null;

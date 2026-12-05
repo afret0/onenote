@@ -492,8 +492,8 @@ Future<bool> unlockNotebookDialog(
   final bindState = await BioBinding.stateOf(state.globalDb, bindKey, lock);
   final bioAllowed = state.lockBio &&
       lock.bioAllowed &&
-      state.vault.hasKey(scope) &&
-      bindState == BioBindState.bound;
+      bindState == BioBindState.bound &&
+      await state.hasContentKey(scope);
   if (!context.mounted) {
     return false;
   }
@@ -510,11 +510,12 @@ Future<bool> unlockNotebookDialog(
     onBiometric: bioAllowed
         ? () async {
             final ok = await Biometrics.authenticate('解锁笔记本');
-            if (ok) {
+            if (ok && await state.restoreContentKey(scope)) {
               await state.attempts.succeed();
               bioUnlocked = true;
+              return true;
             }
-            return ok;
+            return false;
           }
         : null,
   );
@@ -552,8 +553,8 @@ Future<bool> unlockNoteDialog(
   final bindState = await BioBinding.stateOf(state.globalDb, bindKey, lock);
   final bioAllowed = state.lockBio &&
       lock.bioAllowed &&
-      state.vault.hasKey(scope) &&
-      bindState == BioBindState.bound;
+      bindState == BioBindState.bound &&
+      await state.hasContentKey(scope);
   if (!context.mounted) {
     return false;
   }
@@ -570,11 +571,12 @@ Future<bool> unlockNoteDialog(
     onBiometric: bioAllowed
         ? () async {
             final ok = await Biometrics.authenticate('解锁笔记');
-            if (ok) {
+            if (ok && await state.restoreContentKey(scope)) {
               await state.attempts.succeed();
               bioUnlocked = true;
+              return true;
             }
-            return ok;
+            return false;
           }
         : null,
   );
@@ -608,8 +610,8 @@ Future<void> setNotebookPasswordFlow(
     }
     await BioBinding.bind(
         state.globalDb, BioBinding.notebookKey(notebookId), existing);
-    await state.vault
-        .remember(ContentCipher.notebookScope(notebookId), current, existing);
+    await state.rememberContentKey(
+        ContentCipher.notebookScope(notebookId), current, existing);
   }
   if (!context.mounted) {
     return;
@@ -675,8 +677,8 @@ Future<void> setNotePasswordFlow(
     }
     await BioBinding.bind(
         state.globalDb, BioBinding.noteKey(noteId), existing);
-    await state.vault
-        .remember(ContentCipher.noteScope(noteId), current, existing);
+    await state.rememberContentKey(
+        ContentCipher.noteScope(noteId), current, existing);
   }
   if (!context.mounted) {
     return;
