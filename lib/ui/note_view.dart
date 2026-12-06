@@ -1917,6 +1917,15 @@ class NoteViewState extends State<NoteView> {
                         ),
                       ),
               ),
+              if (state.sync.syncing)
+                Padding(
+                  padding: const EdgeInsets.only(right: spaceSm),
+                  child: Text('正在同步…',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: t.inkMuted)),
+                ),
               if ((_editing || _titleEditing) && _saveStatus.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(right: spaceSm),

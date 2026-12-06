@@ -198,7 +198,9 @@ class AppState extends ChangeNotifier {
     if (!kIsWeb) {
       attachments = await AttachmentStore.open(spaceId: spaceId);
       decryptCache = await DecryptCache.open(spaceId: spaceId);
-      await purgeAttachments();
+      unawaited(purgeAttachments().catchError((Object err) {
+        developer.log('fail, 启动附件清理异常忽略, err: $err');
+      }));
       backups = await BackupStore.open();
       unawaited(runDailyBackup());
     } else {
@@ -1447,10 +1449,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> purgeAttachments() async {
     final store = attachments;
-    if (store == null) {
+    if (store == null || _disposed) {
       return;
     }
-    await store.purgeUnreferenced(await db.allAttachmentRefs());
+    final refs = await db.allAttachmentRefs();
+    if (_disposed) {
+      developer.log('skip, 状态已释放中止启动附件清理');
+      return;
+    }
+    await store.purgeUnreferenced(refs);
   }
 
   Future<void> runDailyBackup() async {

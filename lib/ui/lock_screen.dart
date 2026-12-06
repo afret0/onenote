@@ -26,6 +26,8 @@ class LockGate extends StatefulWidget {
   final void Function(AppDb db, String? spaceId) onUnlocked;
   final bool forcePassword;
 
+  static const markerSyncBudget = Duration(seconds: 3);
+
   @override
   State<LockGate> createState() => _LockGateState();
 }
@@ -113,12 +115,20 @@ class _LockGateState extends State<LockGate> {
 
   Future<void> _syncMarkers() async {
     final engine = SyncEngine(widget.globalDb);
+    final markers = engine.syncLockMarkers();
+    unawaited(markers.then((_) {
+      engine.dispose();
+    }).catchError((Object err) {
+      developer.log('fail, 锁标记后台拉取异常, err: $err');
+      engine.dispose();
+    }));
     try {
-      await engine.syncLockMarkers();
+      await markers.timeout(LockGate.markerSyncBudget);
+    } on TimeoutException {
+      developer.log(
+          'skip, 云端锁标记超预算走本地, budgetMs: ${LockGate.markerSyncBudget.inMilliseconds}');
     } catch (err) {
       developer.log('skip, 拉取远端锁标记失败回退本地, err: $err');
-    } finally {
-      engine.dispose();
     }
   }
 

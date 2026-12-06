@@ -753,7 +753,7 @@ class _HomePageState extends State<HomePage> {
                 )
               : null,
           body: _withBackground(SafeArea(
-            child: Row(
+            child: _syncOverlay(Row(
               children: [
                 if (isWide && !state.sidebarHidden)
                   SizedBox(
@@ -827,7 +827,7 @@ class _HomePageState extends State<HomePage> {
                         : _contentPlaceholder(),
                   ),
               ],
-            ),
+            )),
           )),
         );
         final guarded = PopScope(
@@ -876,6 +876,30 @@ class _HomePageState extends State<HomePage> {
           child: wrapped,
         );
       },
+    );
+  }
+
+  Widget _syncOverlay(Widget child) {
+    if (!state.sync.syncing) {
+      return child;
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: LinearProgressIndicator(
+              minHeight: 3,
+              color: inkOf(context).accent,
+              backgroundColor: inkOf(context).accentSoft,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1000,7 +1024,18 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
         ),
-        if (state.sync.lastError != null)
+        if (state.sync.syncing)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
+            child: Text(
+              '正在同步…',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: inkOf(context).inkMuted),
+            ),
+          )
+        else if (state.sync.lastError != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
             child: Text(
@@ -1239,7 +1274,7 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(width: spaceSm),
               Text(
-                '${list.length}',
+                state.sync.syncing ? '同步中…' : '${list.length}',
                 style: Theme.of(context).textTheme.labelSmall,
               ),
               if (!searching && !isTrash) ...[
