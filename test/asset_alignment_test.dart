@@ -98,9 +98,10 @@ void main() {
     }
     expect(tester.getSize(images().at(0)).width, greaterThan(684),
         reason: '宽图仍可向右超出正文列');
+    final pane = tester.getRect(find.byType(MarkdownView));
     final resized = tester.getRect(images().at(3));
-    expect((resized.left - heading.left).abs(), lessThan(0.5),
-        reason: '拖宽后的图仍与正文左缘对齐');
+    expect((resized.center.dx - pane.center.dx).abs(), lessThan(1.0),
+        reason: '拖宽后的图自动居中');
   });
 
   testWidgets('窄内容区下左缘同样一致', (tester) async {
@@ -110,7 +111,8 @@ void main() {
       final r = tester.getRect(images().at(i));
       expect((r.left - heading.left).abs(), lessThan(0.5));
     }
+    final pane = tester.getRect(find.byType(MarkdownView));
     final resized = tester.getRect(images().at(3));
-    expect((resized.left - heading.left).abs(), lessThan(0.5));
+    expect((resized.center.dx - pane.center.dx).abs(), lessThan(1.0));
   });
 }
