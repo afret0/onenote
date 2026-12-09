@@ -112,6 +112,8 @@
 
 ## 命令与坑
 
+- **local_auth_android 钉 2.3.0（2026-12-09，dependency_overrides）**：2.3.2 在 AGP 9.1 内置 Kotlin 路径下 `:app:compileReleaseJavaWithJavac` 报 `LocalAuthPlugin 找不到符号`（插件 Kotlin 类没进编译产物），2.3.0 实测可建；**pubspec.lock 以 pub.flutter-io.cn 镜像源入库**，无 PUB_HOSTED_URL 的 shell 跑 `flutter pub get` 会因源不匹配整表重解析到 pub.dev 最新（CI 无镜像 env 恒重解析）——关键版本钉必须进 pubspec overrides 不能只靠 lock，本机交付 pub get 带 `PUB_HOSTED_URL=https://pub.flutter-io.cn` 保持 lock 不脏。
+
 ```bash
 dart run build_runner build --delete-conflicting-outputs   # 改 app_db.dart 表结构后必跑
 flutter analyze && flutter test                            # 最小验证
