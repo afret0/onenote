@@ -213,6 +213,7 @@ class AppDb extends _$AppDb {
   static const syncOssSkKey = 'syncOssSk';
   static const syncOssPrefixKey = 'syncOssPrefix';
   static const syncPollMinutesKey = 'syncPollMinutes';
+  static const syncLossProtectKey = 'syncLossProtect';
   static const syncDeviceIdKey = 'syncDeviceId';
   static const syncDeviceNameKey = 'syncDeviceName';
   static const syncManifestCacheKey = 'syncManifestCache';

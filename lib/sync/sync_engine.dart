@@ -65,6 +65,7 @@ class SyncEngine extends ChangeNotifier {
   int remoteNoteCount = 0;
   int remoteNotebookCount = 0;
   int pollMinutes = 0;
+  bool lossProtect = true;
   Set<String> conflictIds = {};
 
   RemoteStore? _store;
@@ -340,6 +341,11 @@ class SyncEngine extends ChangeNotifier {
           'skip, 轮询分钟数非法回退关闭, raw: $raw, max: ${AppDb.syncPollMinutesMax}');
     }
     pollMinutes = parsed < 0 || parsed > AppDb.syncPollMinutesMax ? 0 : parsed;
+    final protectRaw = await db.getSetting(AppDb.syncLossProtectKey);
+    lossProtect = protectRaw != '0';
+    if (!lossProtect) {
+      developer.log('skip, 远端丢失保护已被用户关闭, syncLossProtect: $protectRaw');
+    }
     _pollTimer?.cancel();
     _pollTimer = null;
     if (pollMinutes > 0) {
@@ -741,6 +747,11 @@ class SyncEngine extends ChangeNotifier {
       }
       if (local == null) {
         final content = await _readContent(store, entry.id);
+        if (content == null) {
+          developer.log(
+              'skip, 远端正文缺失本轮不拉取该笔记, noteId: ${entry.id}');
+          continue;
+        }
         await _downloadAssets(store, remote, entry.assets);
         await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
             content, entry.sortKey, entry.createAt, entry.updateAt,
@@ -777,7 +788,13 @@ class SyncEngine extends ChangeNotifier {
           !deviceDiverged) {
         continue;
       }
-      final remoteContent = await _readContent(store, entry.id);
+      final fetchedContent = await _readContent(store, entry.id);
+      if (fetchedContent == null && lossProtect) {
+        developer.log(
+            'skip, 远端正文缺失保护开启不触碰本地笔记, noteId: ${entry.id}, localLength: ${local.content.length}');
+        continue;
+      }
+      final remoteContent = fetchedContent ?? '';
       final fullRemote = {...remoteMeta, 'content': remoteContent};
       if (local.content == remoteContent &&
           _samePayload(localMeta, remoteMeta)) {
@@ -1112,11 +1129,11 @@ class SyncEngine extends ChangeNotifier {
         'done, 搜索选择已按远端重建, scopeCount: ${remote.searchScope?.length ?? 0}, exclusionNotebooks: ${remote.searchNoteExclusions.length}');
   }
 
-  Future<String> _readContent(RemoteStore store, String noteId) async {
+  Future<String?> _readContent(RemoteStore store, String noteId) async {
     final read = await store.read(contentFileOf(noteId));
     if (read.missing) {
-      developer.log('fail, 远端笔记正文文件缺失按空内容处理, noteId: $noteId');
-      return '';
+      developer.log('fail, 远端笔记正文文件缺失, noteId: $noteId');
+      return null;
     }
     return utf8.decode(read.object!.bytes);
   }
@@ -1584,6 +1601,30 @@ class SyncEngine extends ChangeNotifier {
       }
       final raw = utf8.decode(read.object!.bytes);
       final remote = SyncManifest.decode(raw);
+      if (lossProtect && remote.isEmpty) {
+        developer.log('fail, 远端 manifest 为空保护开启拒绝重建');
+        return const SyncOutcome(
+            ran: true, error: '远端数据为空，已开启远端丢失保护，拒绝清空本地重建');
+      }
+      final bodies = <String, String>{};
+      final missingBodies = <String>[];
+      for (final entry in remote.notes.values) {
+        _ensureAlive();
+        final content = await _readContent(store, entry.id);
+        if (content == null) {
+          missingBodies.add(entry.id);
+        } else {
+          bodies[entry.id] = content;
+        }
+      }
+      if (lossProtect && missingBodies.isNotEmpty) {
+        developer.log(
+            'fail, 远端正文缺失保护开启拒绝重建, missingCount: ${missingBodies.length}, noteIds: $missingBodies');
+        return SyncOutcome(
+            ran: true,
+            error: '远端有 ${missingBodies.length} 篇笔记正文缺失，'
+                '已开启远端丢失保护，拒绝重建');
+      }
       await db.wipeForRebuild();
       final attachments = _attachments();
       if (attachments != null) {
@@ -1597,7 +1638,7 @@ class SyncEngine extends ChangeNotifier {
             entry.id, AppDb.syncKindNotebook, entry.toJson());
       }
       for (final entry in remote.notes.values) {
-        final content = await _readContent(store, entry.id);
+        final content = bodies[entry.id] ?? '';
         await _downloadAssets(store, remote, entry.assets);
         await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
             content, entry.sortKey, entry.createAt, entry.updateAt,

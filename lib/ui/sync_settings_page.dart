@@ -230,6 +230,25 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _toggleLossProtect() async {
+    final enable = !state.sync.lossProtect;
+    if (!enable) {
+      final ok = await confirm(context,
+          title: '关闭远端丢失保护',
+          message: '关闭后，远端正文缺失会按空内容同步到本地，'
+              '空远端也可经「以远端为准重建」清空本机数据。确定关闭吗？',
+          confirmLabel: '关闭保护',
+          danger: true);
+      if (!ok) {
+        return;
+      }
+    }
+    await state.db
+        .setSetting(AppDb.syncLossProtectKey, enable ? '1' : '0');
+    await state.sync.reloadConfig();
+    developer.log('done, 远端丢失保护已更新, lossProtect: $enable');
+  }
+
   Future<void> _rebuild() async {
     final store = await state.sync.buildStore();
     if (store == null) {
@@ -258,6 +277,15 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('读取远端失败：$err')));
+      }
+      return;
+    }
+    if (remoteEmpty && state.sync.lossProtect) {
+      developer.log('skip, 远端为空且保护开启拦截重建入口');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('远端数据为空，已开启远端丢失保护，不能清空本地重建；'
+                '如确认远端就是空的，可先关闭保护')));
       }
       return;
     }
@@ -383,6 +411,15 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                           action: '',
                           onTap:
                               state.sync.syncing ? () {} : _syncNow,
+                        ),
+                        Divider(height: 1, color: t.hairline),
+                        _row(
+                          icon: Icons.shield_outlined,
+                          title: '远端丢失保护',
+                          subtitle: '远端疑似丢数据（清单为空或正文缺失）时绝不清空本地；'
+                              '关闭后按远端原样同步',
+                          action: state.sync.lossProtect ? '开启' : '关闭',
+                          onTap: _toggleLossProtect,
                         ),
                         Divider(height: 1, color: t.hairline),
                         _row(
