@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
@@ -76,44 +77,56 @@ class BackupStore {
     }
     await _dir.create(recursive: true);
     final staging = await Directory.systemTemp.createTemp('onenote_backup_');
+    final now = _clock();
+    final name =
+        '$_prefix${_dateStamp(now)}_${_timeStamp(now)}.zip';
+    final outPath = '${_dir.path}/$name';
+    final dbPaths = [for (final f in dbFiles) f.path];
+    final assetPaths = [for (final d in assetDirs) d.path];
+    final stagingPath = staging.path;
     try {
-      final archive = Archive();
-      for (final dbFile in dbFiles) {
-        final name = _baseName(dbFile.path);
-        final snapshot = File('${staging.path}/$name');
-        final conn = sqlite3.open(dbFile.path, mode: OpenMode.readOnly);
-        try {
-          conn.execute(
-              "VACUUM INTO '${snapshot.path.replaceAll("'", "''")}'");
-        } finally {
-          conn.close();
-        }
-        final bytes = await snapshot.readAsBytes();
-        archive.addFile(ArchiveFile.bytes('db/$name', bytes));
+      if (Platform.environment.containsKey('FLUTTER_TEST')) {
+        _buildBackup(dbPaths, assetPaths, stagingPath, outPath);
+      } else {
+        await Isolate.run(
+            () => _buildBackup(dbPaths, assetPaths, stagingPath, outPath));
       }
-      for (final dir in assetDirs) {
-        final dirName = _baseName(dir.path);
-        for (final entity in dir.listSync(recursive: true)) {
-          if (entity is! File) {
-            continue;
-          }
-          final rel = entity.path.substring(dir.path.length + 1).replaceAll('\\', '/');
-          final bytes = await entity.readAsBytes();
-          archive.addFile(ArchiveFile.bytes('$dirName/$rel', bytes));
-        }
-      }
-      final now = _clock();
-      final name =
-          '$_prefix${_dateStamp(now)}_${_timeStamp(now)}.zip';
-      final out = File('${_dir.path}/$name');
-      await out.writeAsBytes(ZipEncoder().encode(archive));
       _prune();
       developer.log(
           'done, 备份完成, file: $name, dbCount: ${dbFiles.length}, assetDirCount: ${assetDirs.length}');
-      return out;
+      return File(outPath);
     } finally {
       await staging.delete(recursive: true);
     }
+  }
+
+  static void _buildBackup(List<String> dbPaths, List<String> assetDirPaths,
+      String stagingPath, String outPath) {
+    final archive = Archive();
+    for (final dbPath in dbPaths) {
+      final name = _baseName(dbPath);
+      final snapshot = File('$stagingPath/$name');
+      final conn = sqlite3.open(dbPath, mode: OpenMode.readOnly);
+      try {
+        conn.execute(
+            "VACUUM INTO '${snapshot.path.replaceAll("'", "''")}'");
+      } finally {
+        conn.close();
+      }
+      archive.addFile(ArchiveFile.bytes('db/$name', snapshot.readAsBytesSync()));
+    }
+    for (final dirPath in assetDirPaths) {
+      final dirName = _baseName(dirPath);
+      for (final entity in Directory(dirPath).listSync(recursive: true)) {
+        if (entity is! File) {
+          continue;
+        }
+        final rel = entity.path.substring(dirPath.length + 1).replaceAll('\\', '/');
+        archive.addFile(
+            ArchiveFile.bytes('$dirName/$rel', entity.readAsBytesSync()));
+      }
+    }
+    File(outPath).writeAsBytesSync(ZipEncoder().encode(archive), flush: true);
   }
 
   void _prune() {

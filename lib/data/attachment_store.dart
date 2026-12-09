@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -28,6 +29,41 @@ class AttachmentStore {
   static const gcGraceMs = 10 * 60 * 1000;
   static const scheme = 'onenote-asset';
   static const encPrefix = 'enc/';
+
+  static const _isolateThresholdBytes = 32 * 1024;
+
+  static bool get _useIsolate =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
+  static Future<String> contentIdAsync(Uint8List bytes) {
+    if (!_useIsolate || bytes.length < _isolateThresholdBytes) {
+      return Future.value(sha256.convert(mhtmlDedupeBytes(bytes)).toString());
+    }
+    return Isolate.run(
+        () => sha256.convert(mhtmlDedupeBytes(bytes)).toString());
+  }
+
+  static Future<String> contentHashAsync(Uint8List bytes) {
+    if (!_useIsolate || bytes.length < _isolateThresholdBytes) {
+      return Future.value(sha256.convert(bytes).toString());
+    }
+    return Isolate.run(() => sha256.convert(bytes).toString());
+  }
+
+  static Future<Map<String, String>> contentHashesAsync(
+      Map<String, Uint8List> blocks) {
+    final total = blocks.values.fold<int>(0, (sum, b) => sum + b.length);
+    if (!_useIsolate || total < _isolateThresholdBytes) {
+      return Future.value({
+        for (final e in blocks.entries)
+          e.key: sha256.convert(e.value).toString(),
+      });
+    }
+    return Isolate.run(() => {
+          for (final e in blocks.entries)
+            e.key: sha256.convert(e.value).toString(),
+        });
+  }
 
   static final RegExp refPattern =
       RegExp(r'onenote-asset://([0-9a-f]{64})');
@@ -155,7 +191,7 @@ class AttachmentStore {
       developer.log('fail, 附件超过大小上限, name: $name, size: ${bytes.length}, cap: $maxAttachmentBytes, err: $err');
       throw err;
     }
-    final id = sha256.convert(mhtmlDedupeBytes(bytes)).toString();
+    final id = await contentIdAsync(bytes);
     final file = fileOf(id);
     if (await file.exists()) {
       developer.log('hit, 附件内容已存在复用去重, id: $id, name: $name, size: ${bytes.length}');

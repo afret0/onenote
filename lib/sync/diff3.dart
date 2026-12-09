@@ -1,6 +1,9 @@
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:diff_match_patch/diff_match_patch.dart' as dmp;
+import 'package:flutter/foundation.dart';
 
 class Diff3Segment {
   const Diff3Segment.stable(this.text)
@@ -100,6 +103,20 @@ List<_TextEdit> _editsFromBase(String base, String other) {
     }
   }
   return edits;
+}
+
+const _isolateThresholdChars = 32 * 1024;
+
+bool get _useIsolate =>
+    !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
+Future<Diff3Result> diff3MergeAsync(
+    String base, String local, String remote) {
+  final largest = math.max(base.length, math.max(local.length, remote.length));
+  if (!_useIsolate || largest < _isolateThresholdChars) {
+    return Future.value(diff3Merge(base, local, remote));
+  }
+  return Isolate.run(() => diff3Merge(base, local, remote));
 }
 
 Diff3Result diff3Merge(String base, String local, String remote) {

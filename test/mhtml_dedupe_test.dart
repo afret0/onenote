@@ -97,4 +97,24 @@ void main() {
     final id = await store.save(bytes, 'x.bin');
     expect(id, sha256.convert(bytes).toString());
   });
+
+  test('异步哈希助手与同步计算一致', () async {
+    final mhtml = _mhtml(
+      date: 'Sat, 28 Nov 2026 04:29:07 GMT',
+      boundary: '4QpCPHKIy8AabZ3ACAQPGe3gqxjhG6uyCzm83efDYS',
+      cssId: '4444de18-df2c-44c5-872b-2ab40d146fbd',
+      body: 'x' * 40000,
+    );
+    expect(await AttachmentStore.contentIdAsync(mhtml),
+        sha256.convert(AttachmentStore.mhtmlDedupeBytes(mhtml)).toString());
+    final plain = Uint8List.fromList(List.generate(40000, (i) => i % 256));
+    expect(await AttachmentStore.contentHashAsync(plain),
+        sha256.convert(plain).toString());
+    final hashes = await AttachmentStore.contentHashesAsync(
+        {'enc/a': mhtml, 'enc/b': plain});
+    expect(hashes, {
+      'enc/a': sha256.convert(mhtml).toString(),
+      'enc/b': sha256.convert(plain).toString(),
+    });
+  });
 }

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../data/app_db.dart';
@@ -528,21 +527,21 @@ class SyncEngine extends ChangeNotifier {
         ..remove('assetHashes');
 
   Future<Map<String, String>> _localEncHashes(Iterable<String> refs) async {
-    final out = <String, String>{};
     final store = _attachments();
     if (store == null) {
-      return out;
+      return {};
     }
+    final blocks = <String, Uint8List>{};
     for (final id in refs) {
       if (!id.startsWith(AttachmentStore.encPrefix)) {
         continue;
       }
       final bytes = await store.readKey(id);
       if (bytes != null) {
-        out[id] = sha256.convert(bytes).toString();
+        blocks[id] = bytes;
       }
     }
-    return out;
+    return AttachmentStore.contentHashesAsync(blocks);
   }
 
   Map<String, dynamic> _stripVolatile(Map<String, dynamic> json) =>
@@ -845,7 +844,7 @@ class SyncEngine extends ChangeNotifier {
         mergeScope = ContentCipher.scopeOf(local.content) ??
             ContentCipher.scopeOf(remoteContent);
       }
-      final merge = diff3Merge(baseText, localText, remoteText);
+      final merge = await diff3MergeAsync(baseText, localText, remoteText);
       final resolvedMeta =
           entry.updateAt >= local.updateAt ? remoteMeta : localMeta;
       if (!merge.hasConflict) {
@@ -1457,7 +1456,7 @@ class SyncEngine extends ChangeNotifier {
       }
       final name = await attachments.nameOfKey(assetKey) ?? assetKey;
       await attachments.saveRaw(assetKey, bytes, name);
-      final hash = sha256.convert(bytes).toString();
+      final hash = await AttachmentStore.contentHashAsync(bytes);
       for (final entry in (await db.syncStateMap()).entries) {
         if (entry.value.kind != AppDb.syncKindNote) {
           continue;

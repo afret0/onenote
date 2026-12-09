@@ -150,4 +150,17 @@ void main() {
       expect(result.autoMerged, '第一行\n本地改\n远端改\n');
     });
   });
+
+  test('diff3MergeAsync 与同步结果一致', () async {
+    const base = 'aaa\nbbb\nccc\nddd\n';
+    const local = 'aaa\nlocal\nccc\nddd\n';
+    const remote = 'aaa\nbbb\nccc\nremote\n';
+    final auto = await diff3MergeAsync(base, local, remote);
+    expect(auto.hasConflict, isFalse);
+    expect(auto.autoMerged, diff3Merge(base, local, remote).autoMerged);
+    final conflict = await diff3MergeAsync('', 'local text', 'remote text');
+    expect(conflict.hasConflict, isTrue);
+    expect(conflict.mergedWith([true]), 'local text');
+    expect(conflict.mergedWith([false]), 'remote text');
+  });
 }

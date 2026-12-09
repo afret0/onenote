@@ -100,7 +100,8 @@ class ContentVault {
       if (plain == null) {
         continue;
       }
-      await db.setNoteHeadingIndex(note.id, markdownHeadingSearchText(plain));
+      await db.setNoteHeadingIndex(
+          note.id, await markdownHeadingSearchTextAsync(plain));
       warmed++;
     }
     if (warmed > 0) {

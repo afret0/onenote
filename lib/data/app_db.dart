@@ -488,6 +488,9 @@ class AppDb extends _$AppDb {
               .reduce((a, b) => a < b ? a : b) -
           1;
     }
+    final headingIndex = ContentCipher.isEncrypted(content)
+        ? ''
+        : await markdownHeadingSearchTextAsync(content);
     await into(notes).insert(NotesCompanion.insert(
         id: id,
         notebookId: notebookId,
@@ -495,9 +498,7 @@ class AppDb extends _$AppDb {
         content: content,
         format: Value(format),
         assetRefs: Value(refs),
-        headingIndex: Value(ContentCipher.isEncrypted(content)
-            ? ''
-            : markdownHeadingSearchText(content)),
+        headingIndex: Value(headingIndex),
         sortKey: Value(sortKey),
         createAt: now,
         updateAt: now));
@@ -537,13 +538,16 @@ class AppDb extends _$AppDb {
             ? current.assetRefs
             : encodeAssetKeys(AttachmentStore.referencedIds(content)));
     final now = clock();
+    final headingIndex = ContentCipher.isEncrypted(content)
+        ? null
+        : await markdownHeadingSearchTextAsync(content);
     await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
         title: Value(title),
         content: Value(content),
         assetRefs: Value(refs),
-        headingIndex: ContentCipher.isEncrypted(content)
+        headingIndex: headingIndex == null
             ? const Value.absent()
-            : Value(markdownHeadingSearchText(content)),
+            : Value(headingIndex),
         updateAt: Value(now)));
     final latest = await (select(noteVersions)
           ..where((t) => t.noteId.equals(id))
@@ -586,12 +590,15 @@ class AppDb extends _$AppDb {
 
   Future<void> rewriteNoteContent(
       String id, String content, String assetRefs) async {
+    final headingIndex = ContentCipher.isEncrypted(content)
+        ? null
+        : await markdownHeadingSearchTextAsync(content);
     await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
         content: Value(content),
         assetRefs: Value(assetRefs),
-        headingIndex: ContentCipher.isEncrypted(content)
+        headingIndex: headingIndex == null
             ? const Value.absent()
-            : Value(markdownHeadingSearchText(content))));
+            : Value(headingIndex)));
     developer.log('done, 笔记内容表示已重写(加密/解密不记版本不改时间), noteId: $id, encrypted: ${ContentCipher.isEncrypted(content)}');
   }
 

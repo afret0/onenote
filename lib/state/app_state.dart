@@ -1249,7 +1249,7 @@ class AppState extends ChangeNotifier {
           {'conflict': true, 'local': content, 'remote': current.content},
         ];
       } else {
-        final merge = diff3Merge(basePlain, content, currentPlain);
+        final merge = await diff3MergeAsync(basePlain, content, currentPlain);
         if (merge.hasConflict) {
           conflictSegments = [
             for (final segment in merge.segments)

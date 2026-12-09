@@ -28,4 +28,12 @@ void main() {
     expect(markdownHeadingSearchText('   \n'), '');
     expect(markdownHeadingSearchText('plain paragraph\n'), '');
   });
+
+  test('异步变体与同步结果一致', () async {
+    const content = '# alpha\n## beta\n### gamma\n#### delta\n';
+    expect(await markdownHeadingSearchTextAsync(content),
+        markdownHeadingSearchText(content));
+    expect(await markdownHeadingSearchTextAsync(content, maxLevel: 1), 'alpha');
+    expect(await markdownHeadingSearchTextAsync(''), '');
+  });
 }
