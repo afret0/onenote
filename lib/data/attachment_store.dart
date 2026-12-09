@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
@@ -30,6 +31,29 @@ class AttachmentStore {
 
   static final RegExp refPattern =
       RegExp(r'onenote-asset://([0-9a-f]{64})');
+
+  static const _mhtmlMagic = 'From: <Saved by Blink>';
+  static final RegExp _mhtmlBoundary = RegExp(
+      r'boundary="----MultipartBoundary--([A-Za-z0-9]+)----"');
+  static final RegExp _mhtmlCid = RegExp(
+      r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@mhtml\.blink');
+  static final RegExp _mhtmlDate = RegExp(r'^Date:.*$', multiLine: true);
+
+  static Uint8List mhtmlDedupeBytes(Uint8List bytes) {
+    if (bytes.length < _mhtmlMagic.length ||
+        latin1.decode(bytes.sublist(0, _mhtmlMagic.length)) != _mhtmlMagic) {
+      return bytes;
+    }
+    var text = latin1.decode(bytes).replaceFirst(_mhtmlDate, 'Date:');
+    text = text.replaceAll('=\r\n', '').replaceAll('=\n', '');
+    final boundary = _mhtmlBoundary.firstMatch(text);
+    if (boundary != null) {
+      text = text.replaceAll(boundary.group(1)!, 'MultipartBoundary');
+    }
+    text = text.replaceAll(_mhtmlCid, '@mhtml.blink');
+    developer.log('hit, MHTML 附件去重键归一, size: ${bytes.length}');
+    return Uint8List.fromList(latin1.encode(text));
+  }
 
   static Future<AttachmentStore> open({String? spaceId}) async {
     if (kIsWeb) {
@@ -131,7 +155,7 @@ class AttachmentStore {
       developer.log('fail, 附件超过大小上限, name: $name, size: ${bytes.length}, cap: $maxAttachmentBytes, err: $err');
       throw err;
     }
-    final id = sha256.convert(bytes).toString();
+    final id = sha256.convert(mhtmlDedupeBytes(bytes)).toString();
     final file = fileOf(id);
     if (await file.exists()) {
       developer.log('hit, 附件内容已存在复用去重, id: $id, name: $name, size: ${bytes.length}');
