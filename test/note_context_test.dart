@@ -148,6 +148,23 @@ void main() {
     });
   });
 
+  testWidgets('trash snackbar auto-dismisses after its timeout',
+      (WidgetTester tester) async {
+    await seed(tester);
+
+    await tester.tap(find.widgetWithText(NoteCard, 'buffer'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('已移入回收站「buffer」'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('已移入回收站「buffer」'), findsNothing);
+    expect(find.text('撤销'), findsNothing);
+  });
+
   testWidgets('format menu switches a markdown note to richtext',
       (WidgetTester tester) async {
     final (db, state, _) = await seed(tester);

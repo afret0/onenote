@@ -1821,6 +1821,7 @@ class NoteViewState extends State<NoteView> {
     await state.trashNote(note.id);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(SnackBar(
+      persist: false,
       content: Text('已移入回收站「$title」'),
       action: SnackBarAction(
         label: '撤销',
