@@ -25,6 +25,13 @@ Future<String?> existingDownloadPath(String fileName, int expectedSize) async {
   return null;
 }
 
+Future<void> deleteDownloadedPackage(String fileName) async {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+  final dir = await getTemporaryDirectory();
+  final file = File('${dir.path}/$fileName');
+  if (file.existsSync()) file.deleteSync();
+}
+
 Future<String> downloadUpdate(String url, String fileName,
     {required void Function(int received, int total) onProgress,
     required bool Function() isCancelled}) async {

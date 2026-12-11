@@ -121,6 +121,23 @@ void main() {
     expect(m.readyPath, isNull);
   });
 
+  test('cancel 删除已下载完成的更新包', () async {
+    final deleted = <String>[];
+    final m = SilentUpdateDownload(
+      installSupported: true,
+      existingCheck: (n, s) async => '/tmp/cached.dmg',
+      deletePackage: (n) async => deleted.add(n),
+      downloader: (url, name, {required onProgress, required isCancelled}) =>
+          Future.value('/tmp/new.dmg'),
+    );
+    m.ensureStarted(release);
+    await m.waitReady();
+    m.cancel();
+    await Future<void>.delayed(Duration.zero);
+    expect(deleted, ['onenote_9.9.9.dmg']);
+    expect(m.readyPath, isNull);
+  });
+
   test('不支持应用内安装的平台不建任务', () {
     final m = SilentUpdateDownload(
       installSupported: false,

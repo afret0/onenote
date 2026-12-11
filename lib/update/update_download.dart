@@ -13,19 +13,24 @@ typedef UpdateDownloader = Future<String> Function(String url, String fileName,
 typedef ExistingDownloadCheck = Future<String?> Function(
     String fileName, int expectedSize);
 
+typedef DeleteDownloadedPackage = Future<void> Function(String fileName);
+
 class SilentUpdateDownload extends ChangeNotifier {
   SilentUpdateDownload({
     UpdateDownloader? downloader,
     ExistingDownloadCheck? existingCheck,
+    DeleteDownloadedPackage? deletePackage,
     bool? installSupported,
   })  : _downloader = downloader ?? downloadUpdate,
         _existingCheck = existingCheck ?? existingDownloadPath,
+        _deletePackage = deletePackage ?? deleteDownloadedPackage,
         _installSupported = installSupported ?? canInstallInApp;
 
   static SilentUpdateDownload instance = SilentUpdateDownload();
 
   final UpdateDownloader _downloader;
   final ExistingDownloadCheck _existingCheck;
+  final DeleteDownloadedPackage _deletePackage;
   final bool _installSupported;
 
   String? version;
@@ -111,6 +116,14 @@ class SilentUpdateDownload extends ChangeNotifier {
 
   void cancel() {
     if (version == null) return;
+    final name = asset?.name;
+    if (name != null) {
+      _deletePackage(name).then((_) {
+        developer.log('done, 已删除被跳过版本的更新包, name: $name');
+      }).catchError((Object err) {
+        developer.log('fail, 删除更新包失败, name: $name, err: $err');
+      });
+    }
     _cancelled = true;
     _generation++;
     _running = false;

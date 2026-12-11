@@ -15,6 +15,7 @@ import 'menu_commands.dart';
 import 'state/app_state.dart';
 import 'sync/sync_engine.dart';
 import 'synthetic_paste.dart';
+import 'update/update_checker.dart';
 import 'update/update_flow.dart';
 import 'ui/dialogs.dart';
 import 'ui/home_page.dart';
@@ -57,10 +58,17 @@ Future<void> main() async {
 }
 
 class OneNoteApp extends StatefulWidget {
-  const OneNoteApp({super.key, required this.db, this.windowController});
+  const OneNoteApp(
+      {super.key,
+      required this.db,
+      this.windowController,
+      this.updateFetcher,
+      this.updateCheckInterval = const Duration(minutes: 30)});
 
   final AppDb db;
   final WindowSizeController? windowController;
+  final Future<UpdateRelease?> Function()? updateFetcher;
+  final Duration updateCheckInterval;
 
   @override
   State<OneNoteApp> createState() => _OneNoteAppState();
@@ -70,6 +78,7 @@ class _OneNoteAppState extends State<OneNoteApp> {
   AppState? state;
   AppDb? _spaceDb;
   BackgroundLock? _backgroundLock;
+  UpdateCheckLoop? _updateLoop;
   final _navKey = GlobalKey<NavigatorState>();
   bool _relocking = false;
   bool _forcePassword = false;
@@ -132,6 +141,7 @@ class _OneNoteAppState extends State<OneNoteApp> {
 
   @override
   void dispose() {
+    _updateLoop?.dispose();
     _backgroundLock?.dispose();
     widget.windowController?.dispose();
     state?.dispose();
@@ -155,9 +165,16 @@ class _OneNoteAppState extends State<OneNoteApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _navKey.currentContext;
       if (state != null && ctx != null) {
-        checkUpdateSilently(widget.db, ctx);
+        checkUpdateSilently(widget.db, ctx, fetcher: widget.updateFetcher);
       }
     });
+    _updateLoop?.dispose();
+    _updateLoop = UpdateCheckLoop(
+      db: widget.db,
+      contextOf: () => _navKey.currentContext,
+      fetcher: widget.updateFetcher,
+      interval: widget.updateCheckInterval,
+    )..start();
     _backgroundLock?.dispose();
     _backgroundLock = BackgroundLock.install(_onBackground, _onBlur);
     developer.log('done, 已进入空间, spaceId: ${spaceId ?? ''}');
