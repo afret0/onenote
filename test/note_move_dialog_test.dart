@@ -9,28 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/content_cipher.dart';
 import 'package:onenote/state/app_state.dart';
+import 'package:onenote/state/content_vault.dart';
 import 'package:onenote/sync/remote_store.dart';
 import 'package:onenote/ui/home_page.dart';
 import 'package:onenote/ui/theme.dart';
 import 'package:onenote/ui/widgets.dart';
-
-import 'sync/fake_remote_store.dart';
-
-class GatedFakeStore extends FakeRemoteStore {
-  Completer<void>? gate;
-  Completer<void>? readStarted;
-
-  @override
-  Future<RemoteReadResult> read(String path, {String? ifNoneMatch}) async {
-    final g = gate;
-    if (g != null) {
-      final started = readStarted;
-      if (started != null && !started.isCompleted) started.complete();
-      await g.future;
-    }
-    return super.read(path, ifNoneMatch: ifNoneMatch);
-  }
-}
 
 void main() {
   Future<(AppDb, AppState, Notebook, Notebook)> seed(WidgetTester tester,
@@ -176,28 +159,32 @@ void main() {
     });
   });
 
-  testWidgets('move shows blocking progress dialog until the move completes',
+  testWidgets('move shows blocking progress dialog until local seal completes',
       (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    final store = GatedFakeStore();
-    final (db, state, work, life) = await seed(tester, syncStore: store);
+    final (db, _, work, life) = await seed(tester);
     await tester.tap(find.widgetWithText(ScopeTile, '工作'));
     await tester.pumpAndSettle();
     await openMoveDialog(tester, 'buffer');
+    final sealGate = Completer<void>();
+    final sealStarted = Completer<void>();
+    ContentVault.debugSealNoteGate = () async {
+      if (!sealStarted.isCompleted) sealStarted.complete();
+      await sealGate.future;
+    };
+    addTearDown(() => ContentVault.debugSealNoteGate = null);
     await tester.runAsync(() async {
-      store.gate = Completer<void>();
-      store.readStarted = Completer<void>();
       await tester.tap(find.descendant(
           of: find.byType(Dialog), matching: find.text('生活')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.widgetWithText(FilledButton, '移动'));
-      for (var i = 0; i < 200 && !store.readStarted!.isCompleted; i++) {
+      for (var i = 0; i < 200 && !sealStarted.isCompleted; i++) {
         await tester.pump(const Duration(milliseconds: 20));
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(store.readStarted!.isCompleted, isTrue);
+      expect(sealStarted.isCompleted, isTrue);
     });
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -209,13 +196,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('正在移动…'), findsOneWidget);
     await tester.runAsync(() async {
-      store.gate!.complete();
+      sealGate.complete();
       var done = false;
       for (var i = 0; i < 300 && !done; i++) {
         await tester.pump(const Duration(milliseconds: 20));
         await Future<void>.delayed(const Duration(milliseconds: 10));
-        done = !state.sync.syncing &&
-            find.text('已移动 1 篇到「生活」').evaluate().isNotEmpty;
+        done = find.text('已移动 1 篇到「生活」').evaluate().isNotEmpty;
       }
       expect(done, isTrue);
       expect((await db.listNotes(notebookId: life.id)).single.title, 'buffer');

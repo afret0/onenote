@@ -392,15 +392,6 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _pullBeforeWrite(String op) async {
-    final outcome = await sync.requestSync('beforeWrite:$op');
-    if (outcome.error != null) {
-      developer.log(
-          'skip, 写前同步失败放行离线写入, op: $op, err: ${outcome.error}');
-    }
-    await _applyOutcome(outcome);
-  }
-
   void _pushAfterWrite(String op) {
     unawaited(sync.requestSync('afterWrite:$op').then(_applyOutcome));
   }
@@ -705,7 +696,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> setNotebookPassword(String id, String password,
       {bool bioAllowed = false}) async {
-    await _pullBeforeWrite('setNotebookPassword');
     final scope = ContentCipher.notebookScope(id);
     final lock =
         PasswordLock.create(password, db.clock(), bioAllowed: bioAllowed);
@@ -721,7 +711,6 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> removeNotebookPassword(String id) async {
-    await _pullBeforeWrite('removeNotebookPassword');
     final scope = ContentCipher.notebookScope(id);
     await vault.unsealScope(scope);
     await db.setNotebookLock(id, null);
@@ -734,7 +723,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> setNotePassword(String id, String password,
       {bool bioAllowed = false}) async {
-    await _pullBeforeWrite('setNotePassword');
     final scope = ContentCipher.noteScope(id);
     final lock =
         PasswordLock.create(password, db.clock(), bioAllowed: bioAllowed);
@@ -750,7 +738,6 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> removeNotePassword(String id) async {
-    await _pullBeforeWrite('removeNotePassword');
     final scope = ContentCipher.noteScope(id);
     await vault.unsealScope(scope);
     await db.setNoteLock(id, null);
@@ -848,7 +835,6 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setAppPassword(String password) async {
-    await _pullBeforeWrite('setAppPassword');
     final lock = PasswordLock.create(password, db.clock());
     await db.setSetting(AppDb.appLockKey, lock.encode());
     await BioBinding.clear(globalDb, BioBinding.appKey(spaceId));
@@ -903,7 +889,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 存在隐私空间禁止移除 App 密码');
       throw StateError('privacy space exists');
     }
-    await _pullBeforeWrite('removeAppPassword');
     final cleared = PasswordLock.clearedAt(db.clock());
     await db.setSetting(AppDb.appLockKey, cleared.encode());
     await BioBinding.clear(globalDb, BioBinding.appKey(spaceId));
@@ -925,7 +910,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 隐私空间已存在不重复创建');
       throw StateError('privacy space exists');
     }
-    await _pullBeforeWrite('createPrivacySpace');
     final id = const Uuid().v4();
     final now = db.clock();
     final ref = PrivacySpaceRef(
@@ -945,7 +929,6 @@ class AppState extends ChangeNotifier {
     if (ref == null || !ref.active) {
       return;
     }
-    await _pullBeforeWrite('deletePrivacySpace');
     await sync.destroyPrivacySpaceData(ref.id);
     await (await DecryptCache.open(spaceId: ref.id)).wipeAll();
     await BioBinding.clear(globalDb, BioBinding.appKey(ref.id));
@@ -1020,7 +1003,6 @@ class AppState extends ChangeNotifier {
   }
 
   Future<Notebook> createNotebook(String name) async {
-    await _pullBeforeWrite('createNotebook');
     final notebook = await db.createNotebook(name);
     await refresh();
     _pushAfterWrite('createNotebook');
@@ -1032,7 +1014,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 笔记本已上锁拦截重命名, notebookId: $id');
       return;
     }
-    await _pullBeforeWrite('renameNotebook');
     await db.renameNotebook(id, name);
     await refresh();
     _pushAfterWrite('renameNotebook');
@@ -1043,21 +1024,18 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 笔记本已上锁拦截改色, notebookId: $id');
       return;
     }
-    await _pullBeforeWrite('setNotebookColor');
     await db.setNotebookColor(id, color);
     await refresh();
     _pushAfterWrite('setNotebookColor');
   }
 
   Future<void> moveNotebook(String id, int delta) async {
-    await _pullBeforeWrite('moveNotebook');
     await db.moveNotebook(id, delta);
     await refresh();
     _pushAfterWrite('moveNotebook');
   }
 
   Future<void> moveNote(String id, int delta) async {
-    await _pullBeforeWrite('moveNote');
     await db.moveNote(id, delta);
     await refresh();
     _pushAfterWrite('moveNote');
@@ -1068,7 +1046,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 目标笔记本不存在拦截移动归属, notebookId: $notebookId');
       return 0;
     }
-    await _pullBeforeWrite('moveNotesToNotebook');
     final targetLock = notebookLock(notebookId);
     final targetScope = targetLock != null && targetLock.active
         ? ContentCipher.notebookScope(notebookId)
@@ -1126,7 +1103,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 笔记本已上锁拦截删除, notebookId: $id');
       return;
     }
-    await _pullBeforeWrite('deleteNotebook');
     await db.deleteNotebook(id);
     lastOpenNote.remove(id);
     await KeyCustody.instance
@@ -1180,7 +1156,6 @@ class AppState extends ChangeNotifier {
     final link = url.isEmpty ? '' : '<$url>';
     final content =
         body.isEmpty ? link : (link.isEmpty ? body : '$link\n\n$body');
-    await _pullBeforeWrite('clipNote');
     final note =
         await db.createNote(notebookId, title: title.trim(), content: content);
     await vault.sealNote(note.id);
@@ -1207,7 +1182,6 @@ class AppState extends ChangeNotifier {
     final beforePlain =
         await vault.plainOfAsync(before.content) ?? before.content;
     final base = await db.syncBaseContent(id);
-    await _pullBeforeWrite('saveNote');
     final current = await db.findNote(id);
     if (current == null) {
       developer.log('hit, 保存时远端已删除该笔记按本地改动优先复活, noteId: $id');
@@ -1325,7 +1299,6 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> restoreVersion(String noteId, String versionId) async {
-    await _pullBeforeWrite('restoreVersion');
     final version = await db.getVersion(versionId);
     final plain = vault.plainOf(version.content);
     bool restored;
@@ -1392,7 +1365,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 笔记已上锁拦截移入回收站, noteId: $id');
       return;
     }
-    await _pullBeforeWrite('trashNote');
     await db.softDeleteNote(id);
     if (openNoteId == id) {
       openNoteId = null;
@@ -1407,7 +1379,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 笔记已上锁拦截恢复, noteId: $id');
       return;
     }
-    await _pullBeforeWrite('restoreNote');
     await db.restoreNote(id);
     await refresh();
     await _persistView();
@@ -1419,7 +1390,6 @@ class AppState extends ChangeNotifier {
       developer.log('skip, 笔记已上锁拦截彻底删除, noteId: $id');
       return;
     }
-    await _pullBeforeWrite('hardDeleteNote');
     await db.hardDeleteNote(id);
     await db.addTombstone(id, AppDb.syncKindNote);
     await KeyCustody.instance.drop(_custodyAccount(ContentCipher.noteScope(id)));
@@ -1432,10 +1402,23 @@ class AppState extends ChangeNotifier {
     _pushAfterWrite('hardDeleteNote');
   }
 
-  Future<SyncOutcome> syncNow(String reason) async {
-    final outcome = await sync.requestSync(reason);
-    await _applyOutcome(outcome);
-    return outcome;
+  static const Duration editSyncBudget = Duration(seconds: 3);
+
+  Future<SyncOutcome> syncNow(String reason, {Duration? budget}) async {
+    final future = sync.requestSync(reason);
+    if (budget == null) {
+      final outcome = await future;
+      await _applyOutcome(outcome);
+      return outcome;
+    }
+    unawaited(future.then(_applyOutcome));
+    try {
+      return await future.timeout(budget);
+    } on TimeoutException {
+      developer.log(
+          'skip, 同步超出等待预算先行放行, reason: $reason, budgetMs: ${budget.inMilliseconds}');
+      return const SyncOutcome(ran: false);
+    }
   }
 
   Future<SyncOutcome> rebuildFromRemote() async {
@@ -1584,7 +1567,6 @@ class AppState extends ChangeNotifier {
 
   Future<void> setNoteExcludedFromSearch(
       String notebookId, String noteId, bool excluded) async {
-    await _pullBeforeWrite('setNoteExcludedFromSearch');
     final current = {
       ...(searchNoteExclusions[notebookId] ?? const <String>{})
     };
@@ -1615,7 +1597,6 @@ class AppState extends ChangeNotifier {
     if (!searchNoteExclusions.containsKey(notebookId)) {
       return;
     }
-    await _pullBeforeWrite('clearNotebookSearchExclusions');
     await _writeNoteExclusions(notebookId, <String>{});
     developer.log('done, 笔记本搜索排除已清空, notebookId: $notebookId');
     notifyListeners();
@@ -1645,7 +1626,6 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setSearchScope(Set<String> ids) async {
-    await _pullBeforeWrite('setSearchScope');
     await _applySearchScope(ids);
     _pushAfterWrite('setSearchScope');
   }
@@ -1818,7 +1798,6 @@ class AppState extends ChangeNotifier {
         await saveNote(id, note.title, normalized, coalesce: false);
       }
     }
-    await _pullBeforeWrite('setNoteFormat');
     await db.setNoteFormat(id, format);
     await refresh();
     _pushAfterWrite('setNoteFormat');

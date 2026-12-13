@@ -249,7 +249,8 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   Future<void> _syncOnOpen() async {
-    final outcome = await state.syncNow('edit');
+    final outcome =
+        await state.syncNow('edit', budget: AppState.editSyncBudget);
     if (!mounted) {
       return;
     }

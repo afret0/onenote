@@ -48,7 +48,7 @@ void main() {
     supportDir.deleteSync(recursive: true);
   });
 
-  test('保存时远端已改不同行 diff3 自动合并不丢远端内容', () async {
+  test('保存本地优先立即落库, 后台同步 diff3 合并不丢远端内容', () async {
     final notebook = await stateA.createNotebook('work');
     now += 1000;
     final note =
@@ -63,8 +63,8 @@ void main() {
     now += 1000;
     final saved = await stateB.saveNote(note.id, 'doc', 'l1\nl2\nl3\nL4\n');
     expect(saved, isTrue);
-    expect((await dbB.getNote(note.id)).content, 'L1\nl2\nl3\nL4\n');
     await stateB.syncNow('settle-push');
+    expect((await dbB.getNote(note.id)).content, 'L1\nl2\nl3\nL4\n');
     expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
         'L1\nl2\nl3\nL4\n');
   });

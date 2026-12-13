@@ -257,7 +257,14 @@ class ContentVault {
     }).toList();
   }
 
+  @visibleForTesting
+  static Future<void> Function()? debugSealNoteGate;
+
   Future<void> sealNote(String noteId) async {
+    final gate = debugSealNoteGate;
+    if (gate != null) {
+      await gate();
+    }
     final scope = await activeScopeFor(noteId);
     if (scope == null) {
       return;
