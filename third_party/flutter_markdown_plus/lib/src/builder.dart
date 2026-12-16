@@ -1102,6 +1102,9 @@ class MarkdownBuilder implements md.NodeVisitor {
     // Merge the style of the parent with the style of the children
     final Iterable<InlineSpan> spans = span.children!.map((InlineSpan childSpan) {
       if (childSpan is TextSpan) {
+        if (childSpan.children != null && childSpan.children!.isNotEmpty) {
+          return childSpan;
+        }
         return TextSpan(
           text: childSpan.text,
           recognizer: childSpan.recognizer,
@@ -1374,7 +1377,9 @@ class MarkdownBuilder implements md.NodeVisitor {
       final bool matchStyle = nextChild.recognizer == previous.recognizer &&
           nextChild.semanticsLabel == previous.semanticsLabel &&
           nextChild.style == previous.style &&
-          sameLink;
+          sameLink &&
+          (previous.children == null || previous.children!.isEmpty) &&
+          (nextChild.children == null || nextChild.children!.isEmpty);
 
       if (matchStyle) {
         mergedSpans.add(preserveLinkSpan(previous,

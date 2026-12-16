@@ -609,4 +609,92 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.elementList(paragraph).toList(), elementsBefore);
   });
+
+  testWidgets('highlight survives re-merging of styled inline runs',
+      (WidgetTester tester) async {
+    final controller = MarkdownHighlightController();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: Scaffold(
+        body: MarkdownView(
+          content: 'mail `afret0@outlook.com` end',
+          highlightQuery: 'outlook',
+          highlightActiveIndex: 0,
+          highlightController: controller,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final texts = tester
+        .widgetList<Text>(
+            find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
+        .map((w) => w.textSpan!.toPlainText())
+        .toList();
+    expect(texts, contains('mail afret0@outlook.com end'));
+    expect(controller.matches.length, 1);
+  });
+
+  testWidgets('multiple highlighted code runs keep text and match count',
+      (WidgetTester tester) async {
+    final controller = MarkdownHighlightController();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: Scaffold(
+        body: MarkdownView(
+          content: '`outlook x` `outlook` end',
+          highlightQuery: 'outlook',
+          highlightController: controller,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final texts = tester
+        .widgetList<Text>(
+            find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
+        .map((w) => w.textSpan!.toPlainText())
+        .toList();
+    expect(texts, contains('outlook x outlook end'));
+    expect(controller.matches.length, 2);
+  });
+
+  testWidgets('search keeps every block of a multi-section note visible',
+      (WidgetTester tester) async {
+    final controller = MarkdownHighlightController();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: MarkdownView(
+            content: '# outlook\n\n`afret0@outlook.com`\nKonglingyu2745+1\n\n'
+                '# 163邮箱\n\naaa\n\n# gmail\n\nbbb\n\n# qq邮箱\n\nccc\n\n'
+                '# 授权码\n\nddd',
+            highlightQuery: 'outlook',
+            highlightActiveIndex: 0,
+            highlightController: controller,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final texts = tester
+        .widgetList<Text>(
+            find.byWidgetPredicate((w) => w is Text && w.textSpan != null))
+        .map((w) => w.textSpan!.toPlainText())
+        .toList();
+    expect(
+        texts,
+        containsAll(<String>[
+          'outlook',
+          'afret0@outlook.com Konglingyu2745+1',
+          '163邮箱',
+          'aaa',
+          'gmail',
+          'bbb',
+          'qq邮箱',
+          'ccc',
+          '授权码',
+          'ddd',
+        ]));
+    expect(controller.matches.length, 2);
+  });
 }
