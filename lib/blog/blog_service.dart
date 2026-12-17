@@ -100,6 +100,7 @@ class BlogService {
     for (final entry in config.toSettings().entries) {
       await db.setSetting(entry.key, entry.value);
     }
+    await db.setSetting(AppDb.blogConfigUpdateAtKey, '${db.clock()}');
     developer.log(
         'done, 博客全局配置已保存, deployRepo: ${config.effectiveDeployRepo}');
     onChanged?.call();
@@ -112,6 +113,7 @@ class BlogService {
     } else {
       await db.setSetting(key, override.encode());
     }
+    await db.setSetting(AppDb.blogConfigUpdateAtKey, '${db.clock()}');
     developer.log(
         'done, 笔记本博客独立配置已保存, notebookId: $notebookId, enabled: ${override?.enabled}');
     onChanged?.call();

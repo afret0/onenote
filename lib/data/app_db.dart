@@ -212,6 +212,21 @@ class AppDb extends _$AppDb {
   static const blogSftpKeyPassKey = 'blogSftpKeyPass';
   static const blogSftpDirKey = 'blogSftpDir';
   static const blogMirrorEnabledKey = 'blogMirrorEnabled';
+  static const blogConfigUpdateAtKey = 'blogConfigUpdateAt';
+  static const blogConfigKeys = [
+    blogTokenKey,
+    blogSiteUrlKey,
+    blogDeployRepoKey,
+    blogDeployBranchKey,
+    blogSftpHostKey,
+    blogSftpPortKey,
+    blogSftpUserKey,
+    blogSftpPassKey,
+    blogSftpKeyKey,
+    blogSftpKeyPassKey,
+    blogSftpDirKey,
+    blogMirrorEnabledKey,
+  ];
   static const blogMirrorStatePrefix = 'blogMirrorState:';
   static const blogOverridePrefix = 'blogOverride:';
   static const blogPubPrefix = 'blogPub:';

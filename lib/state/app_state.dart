@@ -1082,6 +1082,17 @@ class AppState extends ChangeNotifier {
   Future<BlogMirrorOutcome> mirrorBlogNow({String? notebookId}) =>
       blog.mirrorNow(notebookId: notebookId);
 
+  Future<void> saveBlogGlobalConfig(BlogConfig config) async {
+    await blog.saveGlobalConfig(config);
+    _pushAfterWrite('saveBlogGlobalConfig');
+  }
+
+  Future<void> saveBlogOverride(
+      String notebookId, BlogOverride? override) async {
+    await blog.saveOverride(notebookId, override);
+    _pushAfterWrite('saveBlogOverride');
+  }
+
   Future<void> moveNotebook(String id, int delta) async {
     await db.moveNotebook(id, delta);
     await refresh();

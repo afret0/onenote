@@ -139,7 +139,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
     setState(() => _saving = true);
     final config = _formConfig();
     if (_isOverride) {
-      await state.blog.saveOverride(
+      await state.saveBlogOverride(
           widget.notebookId!,
           BlogOverride(
             enabled: true,
@@ -157,7 +157,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
             mirrorEnabled: _mirrorEnabled,
           ));
     } else {
-      await state.blog.saveGlobalConfig(config);
+      await state.saveBlogGlobalConfig(config);
     }
     if (!mounted) {
       return;
@@ -176,7 +176,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
     if (!ok || !mounted) {
       return;
     }
-    await state.blog.saveOverride(widget.notebookId!, null);
+    await state.saveBlogOverride(widget.notebookId!, null);
     if (mounted) {
       Navigator.maybePop(context);
     }
@@ -237,7 +237,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
 
   Future<void> _toggleOverride(String notebookId, bool enabled) async {
     final existing = _overrides[notebookId] ?? const BlogOverride();
-    await state.blog.saveOverride(
+    await state.saveBlogOverride(
         notebookId,
         BlogOverride(
           enabled: enabled,
