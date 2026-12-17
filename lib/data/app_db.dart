@@ -3,6 +3,8 @@ import 'dart:developer' as developer;
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'attachment_store.dart';
@@ -277,6 +279,16 @@ class AppDb extends _$AppDb {
 
   static QueryExecutor openExecutor({String name = 'onenote'}) => driftDatabase(
         name: name,
+        native: DriftNativeOptions(
+          databaseDirectory: () async =>
+              defaultTargetPlatform == TargetPlatform.macOS
+                  ? getApplicationSupportDirectory()
+                  : getApplicationDocumentsDirectory(),
+          setup: (db) {
+            db.execute('PRAGMA busy_timeout=5000');
+            db.execute('PRAGMA journal_mode=WAL');
+          },
+        ),
         web: DriftWebOptions(
           sqlite3Wasm: Uri.parse('sqlite3.wasm'),
           driftWorker: Uri.parse('drift_worker.js'),
