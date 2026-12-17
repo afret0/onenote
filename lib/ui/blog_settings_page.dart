@@ -184,30 +184,11 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
   }
 
   Future<void> _rebuildSite() async {
-    final outcome = await state.blog.rebuildNow(notebookId: widget.notebookId);
-    if (!mounted) {
-      return;
-    }
-    final message = outcome.ok
-        ? (outcome.commitSha == null
-            ? '站点已是最新，无需推送'
-            : '全站已重建并推送到部署仓库')
-        : outcome.error ?? '重建失败';
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    await state.blog.rebuildNow(notebookId: widget.notebookId);
   }
 
   Future<void> _mirrorNow() async {
-    final outcome =
-        await state.mirrorBlogNow(notebookId: widget.notebookId);
-    if (!mounted) {
-      return;
-    }
-    final message = outcome.ok
-        ? '镜像完成 · 上传 ${outcome.uploaded} 个文件 · 删除 ${outcome.removed} 个'
-        : outcome.error ?? '镜像失败';
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    await state.mirrorBlogNow(notebookId: widget.notebookId);
   }
 
   Future<void> _resetFingerprint() async {
@@ -276,6 +257,31 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
       return own;
     }
     return globalValue.isEmpty ? '沿用全局（未设置）' : '沿用全局：$globalValue';
+  }
+
+  bool get _lastResultFailed {
+    final result = state.blog.lastResult;
+    return result != null && (!result.ok || result.mirrorOk == false);
+  }
+
+  String _lastResultSubtitle() {
+    final result = state.blog.lastResult;
+    if (result == null) {
+      return '把全部已发布笔记在本地渲染成完整站点，'
+          '增量推送到部署仓库（GitHub Pages）';
+    }
+    return result.line(_formatResultTime(result.atMs));
+  }
+
+  String _formatResultTime(int ms) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final hm = '${two(dt.hour)}:${two(dt.minute)}';
+    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+      return hm;
+    }
+    return '${two(dt.month)}-${two(dt.day)} $hm';
   }
 
   @override
@@ -350,8 +356,10 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
                           title: '重建全站',
                           subtitle: state.blog.rebuilding
                               ? '正在本地渲染并推送…'
-                              : '把全部已发布笔记在本地渲染成完整站点，'
-                                  '增量推送到部署仓库（GitHub Pages）',
+                              : _lastResultSubtitle(),
+                          subtitleColor: _lastResultFailed
+                              ? t.danger
+                              : null,
                           action: '',
                           onTap: state.blog.siteWorking ? () {} : _rebuildSite,
                         ),
@@ -639,6 +647,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
     required String action,
     required VoidCallback onTap,
     bool danger = false,
+    Color? subtitleColor,
   }) {
     final t = inkOf(context);
     return InkWell(
@@ -660,10 +669,12 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
                           color: danger ? t.danger : null)),
                   const SizedBox(height: 2),
                   Text(subtitle,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context)
                           .textTheme
                           .bodySmall
-                          ?.copyWith(color: t.inkMuted)),
+                          ?.copyWith(color: subtitleColor ?? t.inkMuted)),
                 ],
               ),
             ),

@@ -334,3 +334,142 @@ class BlogPostMeta {
     return trimmed.isEmpty ? 'post' : trimmed;
   }
 }
+class BlogLastResult {
+  const BlogLastResult({
+    required this.id,
+    required this.kind,
+    required this.ok,
+    required this.atMs,
+    this.message = '',
+    this.error,
+    this.detail = '',
+    this.title,
+    this.link,
+    this.mirrorPending = false,
+    this.mirrorOk,
+    this.mirrorError,
+    this.mirrorAtMs,
+  });
+
+  final int id;
+  final String kind;
+  final bool ok;
+  final int atMs;
+  final String message;
+  final String? error;
+  final String detail;
+  final String? title;
+  final String? link;
+  final bool mirrorPending;
+  final bool? mirrorOk;
+  final String? mirrorError;
+  final int? mirrorAtMs;
+
+  static const kindPublish = 'publish';
+  static const kindUnpublish = 'unpublish';
+  static const kindRebuild = 'rebuild';
+  static const kindMirror = 'mirror';
+
+  String get kindLabel {
+    switch (kind) {
+      case kindPublish:
+        return '发布';
+      case kindUnpublish:
+        return '撤回';
+      case kindMirror:
+        return '镜像';
+      default:
+        return '重建';
+    }
+  }
+
+  String get statusLabel =>
+      !ok ? '失败' : (mirrorOk == false ? '部分成功' : '成功');
+
+  String get mirrorSuffix {
+    if (mirrorPending) {
+      return '，镜像进行中…';
+    }
+    if (mirrorOk == true) {
+      return '，镜像完成';
+    }
+    if (mirrorOk == false) {
+      return '，镜像失败：${mirrorError ?? '未知原因'}';
+    }
+    return '';
+  }
+
+  String get body {
+    if (!ok) {
+      return error ?? '未知原因';
+    }
+    final counts = detail.isEmpty ? '' : ' · $detail';
+    return '$message$counts$mirrorSuffix';
+  }
+
+  String get notice => ok ? body : (error ?? '$kindLabel失败');
+
+  String line(String time) => '上次$kindLabel · $time · $statusLabel：$body';
+
+  BlogLastResult withMirrorResult({
+    required bool ok,
+    String? error,
+    int? atMs,
+  }) =>
+      BlogLastResult(
+        id: id,
+        kind: kind,
+        ok: this.ok,
+        atMs: this.atMs,
+        message: message,
+        error: this.error,
+        detail: detail,
+        title: title,
+        link: link,
+        mirrorOk: ok,
+        mirrorError: error,
+        mirrorAtMs: atMs,
+      );
+
+  static BlogLastResult? decode(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    try {
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      return BlogLastResult(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        kind: json['kind'] as String? ?? kindRebuild,
+        ok: json['ok'] as bool? ?? false,
+        atMs: (json['atMs'] as num?)?.toInt() ?? 0,
+        message: json['message'] as String? ?? '',
+        error: json['error'] as String?,
+        detail: json['detail'] as String? ?? '',
+        title: json['title'] as String?,
+        link: json['link'] as String?,
+        mirrorPending: json['mirrorPending'] as bool? ?? false,
+        mirrorOk: json['mirrorOk'] as bool?,
+        mirrorError: json['mirrorError'] as String?,
+        mirrorAtMs: (json['mirrorAtMs'] as num?)?.toInt(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String encode() => jsonEncode({
+        'id': id,
+        'kind': kind,
+        'ok': ok,
+        'atMs': atMs,
+        'message': message,
+        if (error != null) 'error': error,
+        'detail': detail,
+        if (title != null) 'title': title,
+        if (link != null) 'link': link,
+        if (mirrorPending) 'mirrorPending': mirrorPending,
+        if (mirrorOk != null) 'mirrorOk': mirrorOk,
+        if (mirrorError != null) 'mirrorError': mirrorError,
+        if (mirrorAtMs != null) 'mirrorAtMs': mirrorAtMs,
+      });
+}

@@ -30,13 +30,32 @@ class RecordingSession implements BlogSftpSession {
   Future<void> close() async {}
 }
 
+class FailingSession implements BlogSftpSession {
+  @override
+  Future<void> put(String path, Uint8List bytes) async =>
+      throw Exception('disk full');
+
+  @override
+  Future<void> remove(String path) async {}
+
+  @override
+  Future<void> close() async {}
+}
+
+Future<void> waitFor(bool Function() done) async {
+  for (var i = 0; i < 500 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(done(), isTrue);
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late Directory supportDir;
   late AppDb db;
   late AppState state;
   late FakeGithub github;
-  late RecordingSession session;
+  late BlogSftpSession session;
   late AttachmentStore store;
   late Map<String, Uint8List> fixture;
   var now = 1700000000000;
@@ -320,13 +339,15 @@ void main() {
     expect(outcome.ok, isTrue, reason: outcome.error);
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (DateTime.now().isBefore(deadline)) {
-      if (session.puts.containsKey('index.html') && !state.blog.mirroring) {
+      if ((session as RecordingSession).puts.containsKey('index.html') &&
+          !state.blog.mirroring) {
         break;
       }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(state.blog.mirroring, isFalse);
-    expect(session.puts['index.html'], siteFiles()['index.html']);
+    expect((session as RecordingSession).puts['index.html'],
+        siteFiles()['index.html']);
     expect(
         github.requests.where((r) =>
             r.startsWith('GET') && r.contains('git/blobs')),
@@ -379,5 +400,103 @@ void main() {
     now += 1000;
     await state.setNotebookType(nb.id, AppDb.notebookTypeNormal);
     expect((await db.listNotebooks()).first.type, AppDb.notebookTypeBlog);
+  });
+
+  test('上次发布结果落库, 新 AppState 启动恢复', () async {
+    final nb = await db.createNotebook('博客本');
+    now += 1000;
+    final note = await db.createNote(nb.id, title: '你好', content: '正文');
+    final outcome =
+        await state.publishBlogNote(note, meta('hello', title: '你好'));
+    expect(outcome.ok, isTrue, reason: outcome.error);
+    final result = state.blog.lastResult!;
+    expect(result.kind, BlogLastResult.kindPublish);
+    expect(result.ok, isTrue);
+    expect(result.title, '你好');
+    expect(result.link, 'https://blog.afreto.top/2026/12/07/hello/');
+    expect(result.notice, contains('已发布到博客'));
+    expect(result.mirrorOk, isNull);
+    expect(result.notice, isNot(contains('镜像')));
+    final raw = await db.getSetting(AppDb.blogLastResultKey);
+    expect(BlogLastResult.decode(raw)?.encode(), result.encode());
+    final revived = AppState(db, blogHttpClient: github.client());
+    await revived.init();
+    expect(revived.blog.lastResult?.encode(), result.encode());
+    revived.dispose();
+  });
+
+  test('推后镜像失败记部分成功, 手动镜像记镜像结果', () async {
+    await state.blog.saveGlobalConfig(const BlogConfig(
+      deployRepo: 'afret0/afret0.github.io',
+      token: 'tok',
+      siteUrl: 'https://blog.afreto.top',
+      sftpHost: 'example.com',
+      sftpUser: 'u',
+      sftpPass: 'p',
+      sftpDir: '/var/www/blog',
+    ));
+    final notices = <BlogLastResult>[];
+    state.blog.onResult = notices.add;
+    session = FailingSession();
+    final rebuilt = await state.blog.rebuildNow();
+    expect(rebuilt.ok, isTrue, reason: rebuilt.error);
+    expect(state.blog.lastResult!.mirrorPending, isTrue);
+    expect(notices, isEmpty);
+    await waitFor(() => state.blog.lastResult?.mirrorOk != null);
+    final partial = state.blog.lastResult!;
+    expect(partial.ok, isTrue);
+    expect(partial.mirrorOk, isFalse);
+    expect(partial.statusLabel, '部分成功');
+    expect(partial.notice, contains('镜像失败'));
+    expect(notices.last.notice, contains('镜像失败'));
+    expect(
+        BlogLastResult.decode(await db.getSetting(AppDb.blogLastResultKey))
+            ?.mirrorOk,
+        isFalse);
+
+    session = RecordingSession();
+    final mirrored = await state.mirrorBlogNow();
+    expect(mirrored.ok, isTrue, reason: mirrored.error);
+    final manual = state.blog.lastResult!;
+    expect(manual.kind, BlogLastResult.kindMirror);
+    expect(manual.ok, isTrue);
+    expect(manual.notice, contains('镜像完成'));
+  });
+
+  test('自动镜像成功把上次结果补成含镜像完成', () async {
+    await state.blog.saveGlobalConfig(const BlogConfig(
+      deployRepo: 'afret0/afret0.github.io',
+      token: 'tok',
+      siteUrl: 'https://blog.afreto.top',
+      sftpHost: 'example.com',
+      sftpUser: 'u',
+      sftpPass: 'p',
+      sftpDir: '/var/www/blog',
+    ));
+    final recording = RecordingSession();
+    session = recording;
+    final rebuilt = await state.blog.rebuildNow();
+    expect(rebuilt.ok, isTrue, reason: rebuilt.error);
+    await waitFor(() => state.blog.lastResult?.mirrorOk != null);
+    final result = state.blog.lastResult!;
+    expect(result.mirrorOk, isTrue);
+    expect(result.statusLabel, '成功');
+    expect(result.notice, contains('镜像完成'));
+    expect(recording.puts, isNotEmpty);
+  });
+
+  test('忙时拒绝只提示不覆盖上次结果', () async {
+    final first = await state.blog.rebuildNow();
+    expect(first.ok, isTrue, reason: first.error);
+    final before = state.blog.lastResult!;
+    final notices = <BlogLastResult>[];
+    state.blog.onResult = notices.add;
+    final inflight = state.blog.rebuildNow();
+    final rejected = await state.blog.rebuildNow();
+    expect(rejected.ok, isFalse);
+    expect(state.blog.lastResult?.id, before.id);
+    expect(notices.single.ok, isFalse);
+    expect(notices.single.notice, contains('已有发布或重建任务进行中'));
+    await inflight;
   });
 }

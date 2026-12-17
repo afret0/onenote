@@ -72,7 +72,7 @@ void main() {
   }
 
   Future<void> flushSnackBar(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 11));
     await tester.pumpAndSettle();
   }
 
@@ -128,7 +128,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('发布博客'));
     await tester.pumpAndSettle();
-    expect(find.text('全站已重建并推送到部署仓库'), findsOneWidget);
+    expect(find.textContaining('全站已重建并推送到部署仓库'), findsOneWidget);
     expect(state.blog.rebuilding, isFalse);
     expect(github.files['afret0/afret0.github.io']!.keys, contains('index.html'));
     await flushSnackBar(tester);
@@ -175,7 +175,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '发布'));
     await tester.pumpAndSettle();
 
-    expect(find.text('已发布到博客'), findsOneWidget);
+    expect(find.textContaining('已发布到博客'), findsOneWidget);
     expect(find.text('复制链接'), findsOneWidget);
     expect(state.blogRecords[post.id]?.filename, 'travel');
     expect(
@@ -214,7 +214,7 @@ void main() {
         '已上传的图片会保留，笔记本身不受影响。'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '撤回'));
     await tester.pumpAndSettle();
-    expect(find.text('已撤回博客文章'), findsOneWidget);
+    expect(find.textContaining('已撤回博客文章'), findsOneWidget);
     expect(state.blogRecords.containsKey(post.id), isFalse);
     expect(
         github.files['afret0/afret0.github.io']!

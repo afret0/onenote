@@ -78,6 +78,7 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }
     };
+    blog.onResult = notifyBlogResult;
   }
 
   static const sidebarMinWidth = 200.0;
@@ -204,6 +205,29 @@ class AppState extends ChangeNotifier {
     }
     final pending = List<String>.of(_pendingClipNotices);
     _pendingClipNotices.clear();
+    return pending;
+  }
+
+  void Function(BlogLastResult result)? onBlogResult;
+  final List<BlogLastResult> _pendingBlogNotices = [];
+
+  void notifyBlogResult(BlogLastResult result) {
+    final handler = onBlogResult;
+    if (handler != null) {
+      handler(result);
+    } else {
+      _pendingBlogNotices.add(result);
+      developer.log(
+          'hit, 主页未挂载博客结果挂起, pending: ${_pendingBlogNotices.length}');
+    }
+  }
+
+  List<BlogLastResult> takePendingBlogNotices() {
+    if (_pendingBlogNotices.isEmpty) {
+      return const [];
+    }
+    final pending = List<BlogLastResult>.of(_pendingBlogNotices);
+    _pendingBlogNotices.clear();
     return pending;
   }
 
@@ -420,6 +444,7 @@ class AppState extends ChangeNotifier {
     _leaseSweep?.cancel();
     _leaseSweep = null;
     _pendingClipNotices.clear();
+    _pendingBlogNotices.clear();
     unawaited(_clipServer?.stop());
     _clipServer = null;
     sync.removeListener(_onSyncChanged);
@@ -432,6 +457,7 @@ class AppState extends ChangeNotifier {
     notebooks = await db.listNotebooks();
     _noteIndex = {for (final n in await db.listAllNotes()) n.id: n};
     blogRecords = await blog.allRecords();
+    await blog.loadLastResult();
     await _loadSearchSelection();
     if (scope.kind == NoteScopeKind.notebook &&
         !notebooks.any((n) => n.id == scope.notebookId)) {

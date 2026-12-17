@@ -70,6 +70,10 @@ class BlogService {
   static const sftpFingerprintPrefix = 'blogSftpFp:';
 
   void Function()? onChanged;
+  void Function(BlogLastResult result)? onResult;
+
+  BlogLastResult? lastResult;
+  int _resultSeq = 0;
 
   final Set<String> _publishing = {};
   bool _siteBusy = false;
@@ -85,6 +89,71 @@ class BlogService {
 
   GithubStore _store(String repo, String token) =>
       GithubStore(repo: repo, token: token.trim(), client: _client);
+
+  Future<void> loadLastResult() async {
+    lastResult =
+        BlogLastResult.decode(await db.getSetting(AppDb.blogLastResultKey));
+  }
+
+  Future<BlogLastResult> _recordResult({
+    required String kind,
+    required bool ok,
+    String message = '',
+    String? error,
+    String detail = '',
+    String? title,
+    String? link,
+    bool mirrorPending = false,
+    bool persist = true,
+    bool notify = true,
+  }) async {
+    final result = BlogLastResult(
+      id: persist ? ++_resultSeq : -1,
+      kind: kind,
+      ok: ok,
+      atMs: _clock(),
+      message: message,
+      error: error,
+      detail: detail,
+      title: title,
+      link: link,
+      mirrorPending: mirrorPending,
+    );
+    if (persist) {
+      lastResult = result;
+      await db.setSetting(AppDb.blogLastResultKey, result.encode());
+    }
+    onChanged?.call();
+    if (notify) {
+      onResult?.call(result);
+    }
+    return result;
+  }
+
+  Future<void> _attachMirror(int resultId, BlogMirrorOutcome mirror) async {
+    final current = lastResult;
+    if (current == null || current.id != resultId) {
+      developer.log(
+          'skip, 镜像结果不覆盖更新的操作, resultId: $resultId, 当前: ${current?.id}');
+      return;
+    }
+    final updated = current.withMirrorResult(
+        ok: mirror.ok, error: mirror.error, atMs: _clock());
+    lastResult = updated;
+    await db.setSetting(AppDb.blogLastResultKey, updated.encode());
+    onChanged?.call();
+    onResult?.call(updated);
+  }
+
+  bool _willMirror(BlogConfig config) =>
+      !kIsWeb && config.mirrorEnabled && config.sftpConfigured;
+
+  String _pushDetail(
+          ({String? commitSha, int uploads, int deletions, Map<String, Uint8List> files}) pushed) =>
+      pushed.commitSha == null
+          ? ''
+          : '推送 ${pushed.uploads} 个文件'
+              '${pushed.deletions > 0 ? ' · 删除 ${pushed.deletions} 个' : ''}';
 
   Future<BlogConfig> configFor(String? notebookId) async {
     final settings = await db.allSettings();
@@ -276,7 +345,7 @@ class BlogService {
     return _SiteContent(posts: posts, about: about, assetFiles: assetFiles);
   }
 
-  Future<({String? commitSha, Map<String, Uint8List> files})> _pushSite(
+  Future<({String? commitSha, int uploads, int deletions, Map<String, Uint8List> files})> _pushSite(
     BlogConfig config,
     _SiteContent content,
     String message,
@@ -303,15 +372,21 @@ class BlogService {
     );
     developer.log(
         'done, 站点已推送, repo: ${config.effectiveDeployRepo}, uploads: ${plan.uploads.length}, deletions: ${plan.deletions.length}, unchanged: ${plan.unchanged}, commit: $commitSha');
-    return (commitSha: commitSha, files: files);
+    return (
+      commitSha: commitSha,
+      uploads: plan.uploads.length,
+      deletions: plan.deletions.length,
+      files: files
+    );
   }
 
   void _maybeMirror(
     BlogConfig config,
     Map<String, Uint8List> files, {
     String? notebookId,
+    required int resultId,
   }) {
-    if (kIsWeb || !config.mirrorEnabled || !config.sftpConfigured) {
+    if (!_willMirror(config)) {
       return;
     }
     final blobs = <String, Uint8List>{
@@ -320,10 +395,12 @@ class BlogService {
     unawaited(mirrorNow(
       notebookId: notebookId,
       localBlob: (sha) => blobs[sha],
-    ).then((mirror) {
+      recordResult: false,
+    ).then((mirror) async {
       if (mirror.error != null) {
         developer.log('skip, 发布后自动镜像未成功, err: ${mirror.error}');
       }
+      await _attachMirror(resultId, mirror);
     }));
   }
 
@@ -332,9 +409,19 @@ class BlogService {
     required BlogPostMeta meta,
   }) async {
     if (_publishing.contains(note.id)) {
+      await _recordResult(
+          kind: BlogLastResult.kindPublish,
+          ok: false,
+          error: '这篇笔记正在发布中',
+          persist: false);
       return BlogPublishOutcome(ok: false, error: '这篇笔记正在发布中');
     }
     if (_siteBusy) {
+      await _recordResult(
+          kind: BlogLastResult.kindPublish,
+          ok: false,
+          error: '已有发布或重建任务进行中',
+          persist: false);
       return BlogPublishOutcome(ok: false, error: '已有发布或重建任务进行中');
     }
     _publishing.add(note.id);
@@ -344,13 +431,24 @@ class BlogService {
       final config = await configFor(note.notebookId);
       final configError = _configError(config);
       if (configError != null) {
+        await _recordResult(
+            kind: BlogLastResult.kindPublish,
+            ok: false,
+            error: configError,
+            persist: false);
         return BlogPublishOutcome(ok: false, error: configError, config: config);
       }
       final plain = await vault.plainOfAsync(note.content);
       if (plain == null) {
+        await _recordResult(
+            kind: BlogLastResult.kindPublish,
+            ok: false,
+            error: '正文已加密，输入密码解锁后才能发布',
+            persist: false);
         return BlogPublishOutcome(
             ok: false, error: '正文已加密，输入密码解锁后才能发布', config: config);
       }
+      final existing = await recordOf(note.id);
       final content = await _buildContent(
         config,
         focusNote: note,
@@ -376,7 +474,18 @@ class BlogService {
           '${AppDb.blogPubPrefix}${note.id}', record.encode());
       developer.log(
           'done, 博客发布完成, noteId: ${note.id}, path: ${record.path}, commit: ${pushed.commitSha}');
-      _maybeMirror(config, pushed.files, notebookId: note.notebookId);
+      final result = await _recordResult(
+        kind: BlogLastResult.kindPublish,
+        ok: true,
+        message: existing == null ? '已发布到博客' : '博客文章已更新',
+        detail: _pushDetail(pushed),
+        title: record.title,
+        link: record.permalink(config.effectiveSiteUrl),
+        mirrorPending: _willMirror(config),
+        notify: !_willMirror(config),
+      );
+      _maybeMirror(config, pushed.files,
+          notebookId: note.notebookId, resultId: result.id);
       return BlogPublishOutcome(
         ok: true,
         permalink: record.permalink(config.effectiveSiteUrl),
@@ -386,9 +495,13 @@ class BlogService {
       );
     } on BlogException catch (err) {
       developer.log('fail, 博客发布失败, noteId: ${note.id}, err: $err');
+      await _recordResult(
+          kind: BlogLastResult.kindPublish, ok: false, error: err.message);
       return BlogPublishOutcome(ok: false, error: err.message);
     } catch (err) {
       developer.log('fail, 博客发布失败, noteId: ${note.id}, err: $err');
+      await _recordResult(
+          kind: BlogLastResult.kindPublish, ok: false, error: '发布失败：$err');
       return BlogPublishOutcome(ok: false, error: '发布失败：$err');
     } finally {
       _publishing.remove(note.id);
@@ -403,6 +516,11 @@ class BlogService {
       return null;
     }
     if (_siteBusy) {
+      await _recordResult(
+          kind: BlogLastResult.kindUnpublish,
+          ok: false,
+          error: '已有发布或重建任务进行中',
+          persist: false);
       return '已有发布或重建任务进行中';
     }
     _siteBusy = true;
@@ -412,6 +530,11 @@ class BlogService {
       final config = await configFor(note?.notebookId);
       final configError = _configError(config);
       if (configError != null) {
+        await _recordResult(
+            kind: BlogLastResult.kindUnpublish,
+            ok: false,
+            error: configError,
+            persist: false);
         return configError;
       }
       final content = await _buildContent(config, dropNoteId: noteId);
@@ -419,11 +542,25 @@ class BlogService {
           config, content, 'onenote: unpublish ${record.title}');
       await db.deleteSetting('${AppDb.blogPubPrefix}$noteId');
       developer.log('done, 博客已撤回, noteId: $noteId, path: ${record.path}');
-      _maybeMirror(config, pushed.files, notebookId: note?.notebookId);
+      final result = await _recordResult(
+        kind: BlogLastResult.kindUnpublish,
+        ok: true,
+        message: '已撤回博客文章',
+        detail: _pushDetail(pushed),
+        title: record.title,
+        mirrorPending: _willMirror(config),
+        notify: !_willMirror(config),
+      );
+      _maybeMirror(config, pushed.files,
+          notebookId: note?.notebookId, resultId: result.id);
       return null;
     } on BlogException catch (err) {
+      await _recordResult(
+          kind: BlogLastResult.kindUnpublish, ok: false, error: err.message);
       return err.message;
     } catch (err) {
+      await _recordResult(
+          kind: BlogLastResult.kindUnpublish, ok: false, error: '撤回失败：$err');
       return '撤回失败：$err';
     } finally {
       _siteBusy = false;
@@ -433,6 +570,11 @@ class BlogService {
 
   Future<BlogPublishOutcome> rebuildNow({String? notebookId}) async {
     if (_siteBusy) {
+      await _recordResult(
+          kind: BlogLastResult.kindRebuild,
+          ok: false,
+          error: '已有发布或重建任务进行中',
+          persist: false);
       return BlogPublishOutcome(ok: false, error: '已有发布或重建任务进行中');
     }
     _siteBusy = true;
@@ -442,11 +584,27 @@ class BlogService {
       final config = await configFor(notebookId);
       final configError = _configError(config);
       if (configError != null) {
+        await _recordResult(
+            kind: BlogLastResult.kindRebuild,
+            ok: false,
+            error: configError,
+            persist: false);
         return BlogPublishOutcome(ok: false, error: configError, config: config);
       }
       final content = await _buildContent(config);
       final pushed = await _pushSite(config, content, 'onenote: rebuild site');
-      _maybeMirror(config, pushed.files, notebookId: notebookId);
+      final result = await _recordResult(
+        kind: BlogLastResult.kindRebuild,
+        ok: true,
+        message: pushed.commitSha == null
+            ? '站点已是最新，无需推送'
+            : '全站已重建并推送到部署仓库',
+        detail: _pushDetail(pushed),
+        mirrorPending: _willMirror(config),
+        notify: !_willMirror(config),
+      );
+      _maybeMirror(config, pushed.files,
+          notebookId: notebookId, resultId: result.id);
       return BlogPublishOutcome(
         ok: true,
         commitSha: pushed.commitSha,
@@ -454,9 +612,13 @@ class BlogService {
       );
     } on BlogException catch (err) {
       developer.log('fail, 重建站点失败, err: $err');
+      await _recordResult(
+          kind: BlogLastResult.kindRebuild, ok: false, error: err.message);
       return BlogPublishOutcome(ok: false, error: err.message);
     } catch (err) {
       developer.log('fail, 重建站点失败, err: $err');
+      await _recordResult(
+          kind: BlogLastResult.kindRebuild, ok: false, error: '重建失败：$err');
       return BlogPublishOutcome(ok: false, error: '重建失败：$err');
     } finally {
       _siteBusy = false;
@@ -469,12 +631,27 @@ class BlogService {
     String? notebookId,
     Uint8List? Function(String sha)? localBlob,
     void Function(String stage, int done, int total)? onProgress,
+    bool recordResult = true,
   }) async {
     final config = await configFor(notebookId);
     if (!config.sftpConfigured) {
+      if (recordResult) {
+        await _recordResult(
+            kind: BlogLastResult.kindMirror,
+            ok: false,
+            error: '未配置服务器（设置 → 博客）',
+            persist: false);
+      }
       return BlogMirrorOutcome(ran: false, error: '未配置服务器（设置 → 博客）');
     }
     if (_mirrorBusy) {
+      if (recordResult) {
+        await _recordResult(
+            kind: BlogLastResult.kindMirror,
+            ok: false,
+            error: '已有镜像在进行中',
+            persist: false);
+      }
       return BlogMirrorOutcome(ran: false, error: '已有镜像在进行中');
     }
     _mirrorBusy = true;
@@ -514,6 +691,15 @@ class BlogService {
       } else {
         developer.log(
             'fail, 博客镜像未成功, uploaded: ${outcome.uploaded}, err: ${outcome.error}');
+      }
+      if (recordResult) {
+        await _recordResult(
+          kind: BlogLastResult.kindMirror,
+          ok: outcome.ok,
+          message: outcome.ok ? '镜像完成' : '',
+          error: outcome.error,
+          detail: '上传 ${outcome.uploaded} 个文件 · 删除 ${outcome.removed} 个',
+        );
       }
       return outcome;
     } finally {

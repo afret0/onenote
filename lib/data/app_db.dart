@@ -229,6 +229,7 @@ class AppDb extends _$AppDb {
     blogSftpDirKey,
     blogMirrorEnabledKey,
   ];
+  static const blogLastResultKey = 'blogLastResult';
   static const blogMirrorStatePrefix = 'blogMirrorState:';
   static const blogOverridePrefix = 'blogOverride:';
   static const blogPubPrefix = 'blogPub:';

@@ -5,7 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../blog/blog_service.dart';
+import '../blog/blog_config.dart';
 import '../data/app_db.dart';
 import '../lock/app_focus.dart';
 import '../lock/bio_binding.dart';
@@ -77,6 +77,7 @@ class _HomePageState extends State<HomePage> {
   bool _refreshingHits = false;
   bool _creatingNote = false;
   ForegroundWait? _clipNoticeWait;
+  ForegroundWait? _blogNoticeWait;
 
   AppState get state => widget.state;
 
@@ -85,12 +86,14 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     state.onAppLocking = _flushOpenEdits;
     state.onClipSaved = _onClipSaved;
+    state.onBlogResult = _onBlogResult;
     state.menuCommandHandler = _handleMenuCommand;
     state.addListener(_refreshSearchHits);
     HardwareKeyboard.instance.addHandler(_renewAppLeaseOnKey);
     GestureBinding.instance.pointerRouter
         .addGlobalRoute(_renewAppLeaseOnPointer);
     _drainClipNotices();
+    _drainBlogNotices();
   }
 
   bool _renewAppLeaseOnKey(KeyEvent event) {
@@ -146,10 +149,58 @@ class _HomePageState extends State<HomePage> {
     ));
   }
 
+  void _onBlogResult(BlogLastResult result) {
+    if (!mounted) {
+      return;
+    }
+    if (AppFocus.inForeground) {
+      _showBlogNotice(result);
+      return;
+    }
+    _blogNoticeWait?.cancel();
+    final wait = AppFocus.waitUntilForeground();
+    _blogNoticeWait = wait;
+    wait.done.then((_) {
+      if (!mounted || !identical(_blogNoticeWait, wait)) {
+        return;
+      }
+      _blogNoticeWait = null;
+      _showBlogNotice(result);
+    });
+  }
+
+  void _drainBlogNotices() {
+    for (final result in state.takePendingBlogNotices()) {
+      _onBlogResult(result);
+    }
+  }
+
+  void _showBlogNotice(BlogLastResult result) {
+    final messenger = ScaffoldMessenger.of(context);
+    final link = result.link;
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text(result.notice),
+      duration: const Duration(seconds: 10),
+      persist: false,
+      action: result.ok &&
+              result.kind == BlogLastResult.kindPublish &&
+              link != null
+          ? SnackBarAction(
+              label: '复制链接',
+              onPressed: () =>
+                  Clipboard.setData(ClipboardData(text: link)),
+            )
+          : null,
+    ));
+  }
+
   @override
   void dispose() {
     _clipNoticeWait?.cancel();
     _clipNoticeWait = null;
+    _blogNoticeWait?.cancel();
+    _blogNoticeWait = null;
     GestureBinding.instance.pointerRouter
         .removeGlobalRoute(_renewAppLeaseOnPointer);
     HardwareKeyboard.instance.removeHandler(_renewAppLeaseOnKey);
@@ -158,6 +209,9 @@ class _HomePageState extends State<HomePage> {
     }
     if (state.onClipSaved == _onClipSaved) {
       state.onClipSaved = null;
+    }
+    if (state.onBlogResult == _onBlogResult) {
+      state.onBlogResult = null;
     }
     if (state.menuCommandHandler == _handleMenuCommand) {
       state.menuCommandHandler = null;
@@ -331,22 +385,13 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     navigator.push(progressRoute);
-    final BlogPublishOutcome outcome;
     try {
-      outcome = await state.blog.rebuildNow(notebookId: notebook.id);
+      await state.blog.rebuildNow(notebookId: notebook.id);
     } finally {
       if (progressRoute.isActive) {
         navigator.removeRoute(progressRoute);
       }
     }
-    if (!mounted) {
-      return;
-    }
-    _snack(outcome.ok
-        ? (outcome.commitSha == null
-            ? '站点已是最新，无需推送'
-            : '全站已重建并推送到部署仓库')
-        : outcome.error ?? '发布失败');
   }
 
   Future<void> _customizeNotebookColor(Notebook notebook) async {
@@ -606,32 +651,13 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     navigator.push(progressRoute);
-    final BlogPublishOutcome outcome;
     try {
-      outcome = await state.publishBlogNote(fresh, meta);
+      await state.publishBlogNote(fresh, meta);
     } finally {
       if (progressRoute.isActive) {
         navigator.removeRoute(progressRoute);
       }
     }
-    if (!mounted) {
-      return;
-    }
-    if (!outcome.ok) {
-      _snack(outcome.error ?? '发布失败');
-      return;
-    }
-    final link = outcome.permalink;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(record == null ? '已发布到博客' : '博客文章已更新'),
-      action: link == null
-          ? null
-          : SnackBarAction(
-              label: '复制链接',
-              onPressed: () =>
-                  Clipboard.setData(ClipboardData(text: link)),
-            ),
-    ));
   }
 
   Future<void> _unpublishNoteFromList(Note note) async {
@@ -670,18 +696,13 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     navigator.push(progressRoute);
-    final String? error;
     try {
-      error = await state.unpublishBlogNote(note.id);
+      await state.unpublishBlogNote(note.id);
     } finally {
       if (progressRoute.isActive) {
         navigator.removeRoute(progressRoute);
       }
     }
-    if (!mounted) {
-      return;
-    }
-    _snack(error ?? '已撤回博客文章');
   }
 
   Future<void> _moveNotesFromList(Note note) async {
