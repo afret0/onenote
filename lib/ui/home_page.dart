@@ -1407,6 +1407,10 @@ class _HomePageState extends State<HomePage> {
     final isTrash = state.scope.kind == NoteScopeKind.trash;
     final searching = _searchHits != null;
     final list = searching ? _searchHits! : state.notes;
+    final noteAccents =
+        !searching && state.scope.kind == NoteScopeKind.notebook
+            ? noteAccentColors(list)
+            : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1579,10 +1583,8 @@ class _HomePageState extends State<HomePage> {
                       note: note,
                       conflicted: state.sync.conflictIds.contains(note.id),
                       locked: state.isNoteLocked(note.id),
-                      tintColor: Color(state.scope.kind ==
-                              NoteScopeKind.notebook
-                          ? noteBoundColor(note.id)
-                          : state.notebookColor(note.notebookId)),
+                      tintColor: Color(noteAccents?[note.id] ??
+                          state.notebookColor(note.notebookId)),
                       highlight: searching
                           ? _searchController.text.trim()
                           : null,

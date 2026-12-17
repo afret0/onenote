@@ -173,13 +173,65 @@ class ScopeTile extends StatelessWidget {
   }
 }
 
-int noteBoundColor(String noteId) {
+int _boundPaletteIndex(String noteId) {
   var hash = 0x811c9dc5;
   for (final unit in noteId.codeUnits) {
     hash ^= unit;
     hash = (hash * 0x01000193) & 0xFFFFFFFF;
   }
-  return notebookPalette[hash % notebookPalette.length];
+  return hash % notebookPalette.length;
+}
+
+int noteBoundColor(String noteId) =>
+    notebookPalette[_boundPaletteIndex(noteId)];
+
+const noteAccentCloseDistance = 60.0;
+const noteBracketMute = 0.35;
+
+final List<List<double>> _paletteDistance = () {
+  final hsl = notebookPalette
+      .map((v) => HSLColor.fromColor(Color(v)))
+      .toList(growable: false);
+  return List.generate(
+      hsl.length,
+      (i) => List.generate(hsl.length, (j) {
+            final dh = (hsl[i].hue - hsl[j].hue).abs();
+            final hue = dh > 180 ? 360 - dh : dh;
+            return hue + 180 * (hsl[i].lightness - hsl[j].lightness).abs();
+          }, growable: false),
+      growable: false);
+}();
+
+Map<String, int> noteAccentColors(Iterable<Note> notes) {
+  final ordered = notes.toList()
+    ..sort((a, b) {
+      final byTime = a.createAt.compareTo(b.createAt);
+      return byTime != 0 ? byTime : a.id.compareTo(b.id);
+    });
+  final used = <int>{};
+  final result = <String, int>{};
+  for (final note in ordered) {
+    final base = _boundPaletteIndex(note.id);
+    var chosen = base;
+    if (used.any((u) => _paletteDistance[base][u] < noteAccentCloseDistance)) {
+      var best = -1.0;
+      for (var i = 0; i < notebookPalette.length; i++) {
+        var nearest = double.infinity;
+        for (final u in used) {
+          final d = _paletteDistance[i][u];
+          if (d < nearest) nearest = d;
+          if (nearest <= best) break;
+        }
+        if (nearest > best) {
+          best = nearest;
+          chosen = i;
+        }
+      }
+    }
+    used.add(chosen);
+    result[note.id] = notebookPalette[chosen];
+  }
+  return result;
 }
 
 class NoteCard extends StatelessWidget {
@@ -233,7 +285,7 @@ class NoteCard extends StatelessWidget {
             foregroundPainter: tintColor == null
                 ? null
                 : _NoteCardBracketPainter(
-                    accent: tintColor!,
+                    accent: Color.lerp(tintColor!, t.surface, noteBracketMute)!,
                     outline: selected ? tintColor! : t.hairline,
                   ),
             child: ClipRRect(

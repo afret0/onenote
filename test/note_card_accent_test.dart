@@ -24,7 +24,56 @@ dynamic painterOf(WidgetTester tester, String noteId) =>
         ))
         .foregroundPainter;
 
+Note fakeNote(String id, int createAt) => Note(
+      id: id,
+      notebookId: 'nb',
+      title: id,
+      content: '',
+      format: 'markdown',
+      assetRefs: '',
+      headingIndex: '',
+      createAt: createAt,
+      updateAt: createAt,
+    );
+
+double colorDistance(int a, int b) {
+  final ha = HSLColor.fromColor(Color(a));
+  final hb = HSLColor.fromColor(Color(b));
+  final dh = (ha.hue - hb.hue).abs();
+  final hue = dh > 180 ? 360 - dh : dh;
+  return hue + 180 * (ha.lightness - hb.lightness).abs();
+}
+
 void main() {
+  test('close base hashes are pushed apart and earlier bindings stay stable',
+      () {
+    String? a;
+    String? b;
+    for (var i = 0; a == null && i < 300; i++) {
+      for (var j = i + 1; j < 300; j++) {
+        final x = 'note-$i';
+        final y = 'note-$j';
+        if (colorDistance(noteBoundColor(x), noteBoundColor(y)) <
+            noteAccentCloseDistance) {
+          a = x;
+          b = y;
+          break;
+        }
+      }
+    }
+    expect(a, isNotNull);
+    final first = fakeNote(a!, 1000);
+    final second = fakeNote(b!, 2000);
+    final map = noteAccentColors([second, first]);
+    expect(map[a], noteBoundColor(a));
+    expect(colorDistance(map[a]!, map[b]!),
+        greaterThanOrEqualTo(noteAccentCloseDistance));
+    expect(noteAccentColors([first, second]), map);
+    final grown = noteAccentColors([first, second, fakeNote('note-new', 3000)]);
+    expect(grown[a], map[a]);
+    expect(grown[b], map[b]);
+  });
+
   test('noteBoundColor stays inside the palette and is stable per id', () {
     final seen = <int>{};
     for (var i = 0; i < 64; i++) {
@@ -93,24 +142,26 @@ void main() {
     await tester.pumpAndSettle();
 
     final t = buildInkTheme(Brightness.dark).extension<InkTokens>()!;
+    Color muted(Color c) => Color.lerp(c, t.surface, noteBracketMute)!;
     final notebookColor = Color(state.notebookColor(work.id));
     for (final note in [alpha, beta]) {
       final card = tester.widget<NoteCard>(cardOf(note.id));
       expect(card.tintColor, notebookColor);
       final painter = painterOf(tester, note.id);
-      expect(painter.accent, notebookColor);
+      expect(painter.accent, muted(notebookColor));
       expect(painter.outline, card.selected ? notebookColor : t.hairline);
     }
 
     await tester.tap(find.widgetWithText(ScopeTile, '工作'));
     await tester.pumpAndSettle();
 
+    final accents = noteAccentColors([alpha, beta]);
     for (final note in [alpha, beta]) {
-      final bound = Color(noteBoundColor(note.id));
+      final bound = Color(accents[note.id]!);
       final card = tester.widget<NoteCard>(cardOf(note.id));
       expect(card.tintColor, bound);
       final painter = painterOf(tester, note.id);
-      expect(painter.accent, bound);
+      expect(painter.accent, muted(bound));
       expect(painter.outline, card.selected ? bound : t.hairline);
     }
 
@@ -123,6 +174,6 @@ void main() {
     await tester.tap(find.widgetWithText(ScopeTile, '全部'));
     await tester.pumpAndSettle();
     expect(tester.widget<NoteCard>(cardOf(alpha.id)).tintColor, notebookColor);
-    expect(painterOf(tester, alpha.id).accent, notebookColor);
+    expect(painterOf(tester, alpha.id).accent, muted(notebookColor));
   });
 }
