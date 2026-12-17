@@ -229,64 +229,42 @@ class NoteCard extends StatelessWidget {
           onSecondaryTapUp: onContext == null
               ? null
               : (details) => onContext!(details.globalPosition),
-          child: Container(
-            foregroundDecoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radiusMd),
-              border: Border.all(
-                color: selected
-                    ? (tintColor ?? t.accent)
-                    : t.hairline,
-              ),
-            ),
+          child: CustomPaint(
+            foregroundPainter: tintColor == null
+                ? null
+                : _NoteCardBracketPainter(
+                    accent: tintColor!,
+                    outline: selected ? tintColor! : t.hairline,
+                  ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(radiusMd - 1),
-              child: Stack(
-                children: [
-                  Padding(
-                    padding: dense
-                        ? const EdgeInsets.fromLTRB(
-                            spaceMd, spaceSm, spaceMd, spaceSm)
-                        : const EdgeInsets.all(spaceMd),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: HighlightText(
-                            text: title,
-                            needle: highlight,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(letterSpacing: -0.1),
-                            maxLines: 1,
-                          ),
-                        ),
-                        if (locked) ...[
-                          const SizedBox(width: spaceXs),
-                          Icon(Icons.lock_outline,
-                              size: 16, color: t.inkMuted),
-                        ],
-                        if (conflicted) ...[
-                          const SizedBox(width: spaceXs),
-                          Icon(Icons.sync_problem, size: 16, color: t.danger),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (tintColor != null)
-                    Positioned(
-                      left: 5,
-                      top: 0,
-                      bottom: 0,
-                      child: Center(
-                        child: Container(
-                          width: 3,
-                          height: 20,
-                          decoration: BoxDecoration(
-                            color: tintColor,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
+              child: Padding(
+                padding: dense
+                    ? const EdgeInsets.fromLTRB(
+                        spaceMd, spaceSm, spaceMd, spaceSm)
+                    : const EdgeInsets.all(spaceMd),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: HighlightText(
+                        text: title,
+                        needle: highlight,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(letterSpacing: -0.1),
+                        maxLines: 1,
                       ),
                     ),
-                ],
+                    if (locked) ...[
+                      const SizedBox(width: spaceXs),
+                      Icon(Icons.lock_outline,
+                          size: 16, color: t.inkMuted),
+                    ],
+                    if (conflicted) ...[
+                      const SizedBox(width: spaceXs),
+                      Icon(Icons.sync_problem, size: 16, color: t.danger),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -294,6 +272,55 @@ class NoteCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Path noteCardBracketPath(Size size) {
+  const radius = radiusMd;
+  const inset = 1.5;
+  final mid = Offset(
+    radius - (radius - inset) * 0.70710678,
+    radius - (radius - inset) * 0.70710678,
+  );
+  return Path()
+    ..moveTo(mid.dx, mid.dy)
+    ..arcToPoint(Offset(inset, radius),
+        radius: Radius.circular(radius - inset), clockwise: false)
+    ..lineTo(inset, size.height - radius)
+    ..arcToPoint(Offset(mid.dx, size.height - mid.dy),
+        radius: Radius.circular(radius - inset), clockwise: false);
+}
+
+class _NoteCardBracketPainter extends CustomPainter {
+  _NoteCardBracketPainter({required this.accent, required this.outline});
+
+  final Color accent;
+  final Color outline;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        (Offset.zero & size).deflate(0.5),
+        Radius.circular(radiusMd - 0.5),
+      ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = outline,
+    );
+    canvas.drawPath(
+      noteCardBracketPath(size),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..color = accent,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_NoteCardBracketPainter oldDelegate) =>
+      oldDelegate.accent != accent || oldDelegate.outline != outline;
 }
 
 class HighlightText extends StatelessWidget {

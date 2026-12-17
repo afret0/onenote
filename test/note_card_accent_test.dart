@@ -13,14 +13,16 @@ import 'package:onenote/ui/widgets.dart';
 Finder cardOf(String noteId) =>
     find.byWidgetPredicate((w) => w is NoteCard && w.note.id == noteId);
 
-Finder pillOf(String noteId, Color color) => find.descendant(
-      of: cardOf(noteId),
-      matching: find.byWidgetPredicate((w) =>
-          w is Container &&
-          w.decoration is BoxDecoration &&
-          (w.decoration as BoxDecoration).color == color &&
-          (w.decoration as BoxDecoration).borderRadius != null),
-    );
+dynamic painterOf(WidgetTester tester, String noteId) =>
+    tester
+        .widget<CustomPaint>(find.descendant(
+          of: cardOf(noteId),
+          matching: find.byWidgetPredicate((w) =>
+              w is CustomPaint &&
+              w.foregroundPainter?.runtimeType.toString() ==
+                  '_NoteCardBracketPainter'),
+        ))
+        .foregroundPainter;
 
 void main() {
   test('noteBoundColor stays inside the palette and is stable per id', () {
@@ -35,8 +37,26 @@ void main() {
     expect(seen.length, greaterThan(1));
   });
 
+  test('bracket path hugs the left edge and wraps both left corners', () {
+    const size = Size(300, 44);
+    final metric = noteCardBracketPath(size).computeMetrics().single;
+    final start = metric.getTangentForOffset(0)!.position;
+    final end = metric.getTangentForOffset(metric.length)!.position;
+    expect(start.dx, closeTo(4.575, 0.01));
+    expect(start.dy, closeTo(4.575, 0.01));
+    expect(end.dx, closeTo(4.575, 0.01));
+    expect(end.dy, closeTo(size.height - 4.575, 0.01));
+    var lastY = -1.0;
+    for (var f = 0.0; f <= 1.0; f += 0.02) {
+      final p = metric.getTangentForOffset(metric.length * f)!.position;
+      expect(p.dx, lessThanOrEqualTo(4.68));
+      expect(p.dy, greaterThanOrEqualTo(lastY - 0.01));
+      lastY = p.dy;
+    }
+  });
+
   testWidgets(
-      'note cards keep a rounded inset accent; notebook scope binds per-note color',
+      'note cards paint a corner-following accent bracket; notebook scope binds per-note color',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -72,20 +92,14 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    final t = buildInkTheme(Brightness.dark).extension<InkTokens>()!;
     final notebookColor = Color(state.notebookColor(work.id));
     for (final note in [alpha, beta]) {
       final card = tester.widget<NoteCard>(cardOf(note.id));
       expect(card.tintColor, notebookColor);
-      final pill = pillOf(note.id, notebookColor);
-      expect(pill, findsOneWidget);
-      final pillSize = tester.getSize(pill);
-      expect(pillSize.width, 3);
-      expect(pillSize.height, 20);
-      final inset = tester.getTopLeft(pill).dx -
-          tester.getTopLeft(cardOf(note.id)).dx;
-      expect(inset, greaterThanOrEqualTo(4));
-      expect(pillSize.height,
-          lessThan(tester.getSize(cardOf(note.id)).height));
+      final painter = painterOf(tester, note.id);
+      expect(painter.accent, notebookColor);
+      expect(painter.outline, card.selected ? notebookColor : t.hairline);
     }
 
     await tester.tap(find.widgetWithText(ScopeTile, '工作'));
@@ -95,23 +109,20 @@ void main() {
       final bound = Color(noteBoundColor(note.id));
       final card = tester.widget<NoteCard>(cardOf(note.id));
       expect(card.tintColor, bound);
-      expect(pillOf(note.id, bound), findsOneWidget);
+      final painter = painterOf(tester, note.id);
+      expect(painter.accent, bound);
+      expect(painter.outline, card.selected ? bound : t.hairline);
     }
 
-    final selected = tester
-        .widgetList<NoteCard>(find.byType(NoteCard))
-        .firstWhere((w) => w.selected);
-    final borderBox = tester.widget<Container>(find.descendant(
-      of: cardOf(selected.note.id),
-      matching: find.byWidgetPredicate(
-          (w) => w is Container && w.foregroundDecoration is BoxDecoration),
-    ));
-    final border =
-        (borderBox.foregroundDecoration as BoxDecoration).border as Border;
-    expect(border.top.color, Color(noteBoundColor(selected.note.id)));
+    expect(
+        tester
+            .widgetList<NoteCard>(find.byType(NoteCard))
+            .where((w) => w.selected),
+        isNotEmpty);
 
     await tester.tap(find.widgetWithText(ScopeTile, '全部'));
     await tester.pumpAndSettle();
     expect(tester.widget<NoteCard>(cardOf(alpha.id)).tintColor, notebookColor);
+    expect(painterOf(tester, alpha.id).accent, notebookColor);
   });
 }
