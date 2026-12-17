@@ -1233,60 +1233,9 @@ class _HomePageState extends State<HomePage> {
                 style: Theme.of(context).textTheme.titleMedium
                     ?.copyWith(letterSpacing: -0.2),
               ),
-              const Spacer(),
-              _syncButton(),
-              const SizedBox(width: 4),
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: Semantics(
-                  container: true,
-                  button: true,
-                  label: '设置',
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    iconSize: 18,
-                    onPressed: _openSettings,
-                    icon: const Icon(Icons.tune),
-                  ),
-                ),
-              ),
             ],
           ),
         ),
-        if (state.sync.syncing)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
-            child: Text(
-              '正在同步…',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: inkOf(context).inkMuted),
-            ),
-          )
-        else if (state.sync.lastError != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
-            child: Text(
-              '同步失败，点击同步重试',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: inkOf(context).danger),
-            ),
-          )
-        else if (state.sync.lastSyncAt != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, spaceSm),
-            child: Text(
-              '上次同步 ${formatSyncCaption(state.sync.lastSyncAt!)}',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: inkOf(context).inkMuted),
-            ),
-          ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: spaceSm),
@@ -1359,6 +1308,59 @@ class _HomePageState extends State<HomePage> {
                   state.selectScope(const NoteScope.trash());
                   if (compact) Navigator.of(context).pop();
                 },
+              ),
+            ],
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: inkOf(context).hairline),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(spaceMd, spaceSm, spaceMd, spaceMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (state.sync.syncing ||
+                  state.sync.lastError != null ||
+                  state.sync.lastSyncAt != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: spaceXs),
+                  child: Text(
+                    state.sync.syncing
+                        ? '正在同步…'
+                        : state.sync.lastError != null
+                            ? '同步失败，点击同步重试'
+                            : '上次同步 ${formatSyncCaption(state.sync.lastSyncAt!)}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: state.sync.lastError != null &&
+                                  !state.sync.syncing
+                              ? inkOf(context).danger
+                              : inkOf(context).inkMuted,
+                        ),
+                  ),
+                ),
+              Row(
+                children: [
+                  _syncButton(),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: Semantics(
+                      container: true,
+                      button: true,
+                      label: '设置',
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        iconSize: 18,
+                        onPressed: _openSettings,
+                        icon: const Icon(Icons.tune),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
