@@ -17,6 +17,7 @@ class Notebooks extends Table {
   IntColumn get color => integer().withDefault(const Constant(0xFF9333EA))();
   IntColumn get sortKey => integer().nullable()();
   TextColumn get lock => text().nullable()();
+  TextColumn get type => text().withDefault(const Constant('normal'))();
   IntColumn get createAt => integer()();
   IntColumn get updateAt => integer()();
 
@@ -197,6 +198,27 @@ class AppDb extends _$AppDb {
   static const defaultNoteFormatKey = 'defaultNoteFormat';
   static const noteFormatMarkdown = 'markdown';
   static const noteFormatRichtext = 'richtext';
+  static const notebookTypeNormal = 'normal';
+  static const notebookTypeBlog = 'blog';
+  static const blogRepoKey = 'blogRepo';
+  static const blogBranchKey = 'blogBranch';
+  static const blogTokenKey = 'blogToken';
+  static const blogPostsDirKey = 'blogPostsDir';
+  static const blogImgDirKey = 'blogImgDir';
+  static const blogSiteUrlKey = 'blogSiteUrl';
+  static const blogDeployRepoKey = 'blogDeployRepo';
+  static const blogDeployBranchKey = 'blogDeployBranch';
+  static const blogSftpHostKey = 'blogSftpHost';
+  static const blogSftpPortKey = 'blogSftpPort';
+  static const blogSftpUserKey = 'blogSftpUser';
+  static const blogSftpPassKey = 'blogSftpPass';
+  static const blogSftpKeyKey = 'blogSftpKey';
+  static const blogSftpKeyPassKey = 'blogSftpKeyPass';
+  static const blogSftpDirKey = 'blogSftpDir';
+  static const blogMirrorEnabledKey = 'blogMirrorEnabled';
+  static const blogMirrorStatePrefix = 'blogMirrorState:';
+  static const blogOverridePrefix = 'blogOverride:';
+  static const blogPubPrefix = 'blogPub:';
   static const clipEnabledKey = 'clipEnabled';
   static const clipPortKey = 'clipPort';
   static const clipTokenKey = 'clipToken';
@@ -253,7 +275,7 @@ class AppDb extends _$AppDb {
   static String spaceDbName(String spaceId) => 'onenote_space_$spaceId';
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -263,21 +285,23 @@ class AppDb extends _$AppDb {
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.addColumn(notebooks, notebooks.color);
-            final rows = await (select(notebooks)
-                  ..orderBy([(t) => OrderingTerm.asc(t.createAt)]))
+            final rows = await customSelect(
+                    'SELECT id FROM notebooks ORDER BY create_at ASC')
                 .get();
             for (var i = 0; i < rows.length; i++) {
-              await (update(notebooks)..where((t) => t.id.equals(rows[i].id)))
+              await (update(notebooks)
+                    ..where((t) => t.id.equals(rows[i].read<String>('id'))))
                   .write(NotebooksCompanion(
                       color: Value(notebookPalette[i % notebookPalette.length])));
             }
           }
           if (from < 3) {
-            final rows = await (select(notebooks)
-                  ..orderBy([(t) => OrderingTerm.asc(t.createAt)]))
+            final rows = await customSelect(
+                    'SELECT id FROM notebooks ORDER BY create_at ASC')
                 .get();
             for (var i = 0; i < rows.length; i++) {
-              await (update(notebooks)..where((t) => t.id.equals(rows[i].id)))
+              await (update(notebooks)
+                    ..where((t) => t.id.equals(rows[i].read<String>('id'))))
                   .write(NotebooksCompanion(
                       color: Value(notebookPalette[i % notebookPalette.length])));
             }
@@ -323,6 +347,9 @@ class AppDb extends _$AppDb {
               filled++;
             }
             developer.log('done, v9 迁移回填明文笔记标题索引, filled: $filled');
+          }
+          if (from < 10) {
+            await _addColumnIfAbsent(m, notebooks, notebooks.type);
           }
         },
       );
@@ -382,6 +409,19 @@ class AppDb extends _$AppDb {
         NotebooksCompanion(color: Value(color), updateAt: Value(clock())));
     developer.log(
         'done, 笔记本颜色已更新, notebookId: $id, old: ${row.color}, new: $color');
+  }
+
+  Future<void> setNotebookType(String id, String type) async {
+    final row =
+        await (select(notebooks)..where((t) => t.id.equals(id))).getSingle();
+    if (row.type == type) {
+      developer.log('skip, 笔记本类型未变更不写入, notebookId: $id');
+      return;
+    }
+    await (update(notebooks)..where((t) => t.id.equals(id))).write(
+        NotebooksCompanion(type: Value(type), updateAt: Value(clock())));
+    developer.log(
+        'done, 笔记本类型已更新, notebookId: $id, old: ${row.type}, new: $type');
   }
 
   Future<Notebook?> findNotebook(String id) =>
@@ -759,13 +799,14 @@ class AppDb extends _$AppDb {
 
   Future<void> applyRemoteNotebook(String id, String name, int color,
       int? sortKey, int createAt, int updateAt,
-      {String? lock}) async {
+      {String? lock, String type = notebookTypeNormal}) async {
     await into(notebooks).insertOnConflictUpdate(NotebooksCompanion.insert(
         id: id,
         name: name,
         color: Value(color),
         sortKey: Value(sortKey),
         lock: Value(lock),
+        type: Value(type),
         createAt: createAt,
         updateAt: updateAt));
     developer.log('done, 远端笔记本已应用本地, notebookId: $id, name: $name');

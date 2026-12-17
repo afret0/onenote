@@ -46,6 +46,7 @@ class RemoteNotebook {
     required this.color,
     this.sortKey,
     this.lock,
+    this.type = 'normal',
     required this.createAt,
     required this.updateAt,
     required this.deviceId,
@@ -58,6 +59,7 @@ class RemoteNotebook {
         color: _asInt(json['color'] ?? 0),
         sortKey: json['sortKey'] == null ? null : _asInt(json['sortKey']),
         lock: json['lock'] as String?,
+        type: json['type'] as String? ?? 'normal',
         createAt: _asInt(json['createAt'] ?? 0),
         updateAt: _asInt(json['updateAt'] ?? 0),
         deviceId: json['deviceId'] as String? ?? '',
@@ -69,6 +71,7 @@ class RemoteNotebook {
   final int color;
   final int? sortKey;
   final String? lock;
+  final String type;
   final int createAt;
   final int updateAt;
   final String deviceId;
@@ -80,6 +83,7 @@ class RemoteNotebook {
         'color': color,
         if (sortKey != null) 'sortKey': sortKey,
         if (lock != null) 'lock': lock,
+        if (type != 'normal') 'type': type,
         'createAt': createAt,
         'updateAt': updateAt,
         'deviceId': deviceId,

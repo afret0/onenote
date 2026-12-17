@@ -47,13 +47,13 @@ void main() {
 
   testWidgets('narrow settings stays single column with search scope last',
       (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(800, 2800);
+    tester.view.physicalSize = const Size(800, 3200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final state = await seed(tester);
     await pumpSettings(tester, state);
 
-    const titles = ['外观', '启动', '笔记', '数据保留', '同步', '密码与隐私', '剪藏', '搜索范围', '关于'];
+    const titles = ['外观', '启动', '笔记', '数据保留', '同步', '密码与隐私', '剪藏', '搜索范围', '博客', '关于'];
     for (final title in titles) {
       expect(dx(tester, title), dx(tester, '外观'));
     }
@@ -64,7 +64,7 @@ void main() {
 
   testWidgets('settings uses two columns from 900 width',
       (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1000, 1600);
+    tester.view.physicalSize = const Size(1000, 2000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final state = await seed(tester);
@@ -77,9 +77,11 @@ void main() {
     expect(dx(tester, '密码与隐私'), greaterThan(dx(tester, '外观')));
     expect(dx(tester, '剪藏'), dx(tester, '密码与隐私'));
     expect(dx(tester, '搜索范围'), dx(tester, '剪藏'));
+    expect(dx(tester, '博客'), dx(tester, '剪藏'));
     expect(dx(tester, '关于'), dx(tester, '剪藏'));
     expect(dy(tester, '搜索范围'), greaterThan(dy(tester, '剪藏')));
-    expect(dy(tester, '关于'), greaterThan(dy(tester, '搜索范围')));
+    expect(dy(tester, '博客'), greaterThan(dy(tester, '搜索范围')));
+    expect(dy(tester, '关于'), greaterThan(dy(tester, '博客')));
     expect(find.text('即将上线'), findsNothing);
   });
 
@@ -123,7 +125,7 @@ void main() {
 
   testWidgets('settings uses three columns from 1400 width',
       (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1400, 1200);
+    tester.view.physicalSize = const Size(1400, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final state = await seed(tester);
@@ -131,18 +133,20 @@ void main() {
 
     expect(dx(tester, '启动'), dx(tester, '外观'));
     expect(dx(tester, '笔记'), dx(tester, '外观'));
-    expect(dx(tester, '数据保留'), greaterThan(dx(tester, '外观')));
-    expect(dx(tester, '同步'), dx(tester, '数据保留'));
+    expect(dx(tester, '数据保留'), dx(tester, '外观'));
+    expect(dx(tester, '同步'), greaterThan(dx(tester, '外观')));
     expect(dx(tester, '密码与隐私'), dx(tester, '同步'));
-    expect(dx(tester, '剪藏'), greaterThan(dx(tester, '同步')));
-    expect(dx(tester, '搜索范围'), dx(tester, '剪藏'));
-    expect(dx(tester, '关于'), dx(tester, '剪藏'));
-    expect(dy(tester, '关于'), greaterThan(dy(tester, '搜索范围')));
+    expect(dx(tester, '剪藏'), dx(tester, '同步'));
+    expect(dx(tester, '搜索范围'), greaterThan(dx(tester, '同步')));
+    expect(dx(tester, '博客'), dx(tester, '搜索范围'));
+    expect(dx(tester, '关于'), dx(tester, '搜索范围'));
+    expect(dy(tester, '博客'), greaterThan(dy(tester, '搜索范围')));
+    expect(dy(tester, '关于'), greaterThan(dy(tester, '博客')));
   });
 
   testWidgets('about section shows app version from bundled pubspec',
       (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(800, 2800);
+    tester.view.physicalSize = const Size(800, 3200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final state = await seed(tester);

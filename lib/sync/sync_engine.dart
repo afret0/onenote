@@ -566,6 +566,7 @@ class SyncEngine extends ChangeNotifier {
         'color': notebook.color,
         if (notebook.sortKey != null) 'sortKey': notebook.sortKey,
         if (notebook.lock != null) 'lock': notebook.lock,
+        if (notebook.type != AppDb.notebookTypeNormal) 'type': notebook.type,
         'createAt': notebook.createAt,
         'updateAt': notebook.updateAt,
         'deviceId': deviceId,
@@ -682,7 +683,7 @@ class SyncEngine extends ChangeNotifier {
       if (local == null) {
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock);
+            lock: entry.lock, type: entry.type);
         await db.setSyncState(entry.id, AppDb.syncKindNotebook, remoteJson);
         if (localTomb != null) {
           await db.removeTombstone(entry.id);
@@ -715,7 +716,7 @@ class SyncEngine extends ChangeNotifier {
         }
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock);
+            lock: entry.lock, type: entry.type);
         await db.setSyncState(entry.id, AppDb.syncKindNotebook, remoteJson);
         _stats.changedLocal = true;
         developer.log(
@@ -1633,7 +1634,7 @@ class SyncEngine extends ChangeNotifier {
       for (final entry in remote.notebooks.values) {
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock);
+            lock: entry.lock, type: entry.type);
         await db.setSyncState(
             entry.id, AppDb.syncKindNotebook, entry.toJson());
       }

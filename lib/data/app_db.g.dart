@@ -57,6 +57,16 @@ class $NotebooksTable extends Notebooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _typeMeta = const VerificationMeta('type');
+  @override
+  late final GeneratedColumn<String> type = GeneratedColumn<String>(
+    'type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('normal'),
+  );
   static const VerificationMeta _createAtMeta = const VerificationMeta(
     'createAt',
   );
@@ -86,6 +96,7 @@ class $NotebooksTable extends Notebooks
     color,
     sortKey,
     lock,
+    type,
     createAt,
     updateAt,
   ];
@@ -130,6 +141,12 @@ class $NotebooksTable extends Notebooks
       context.handle(
         _lockMeta,
         lock.isAcceptableOrUnknown(data['lock']!, _lockMeta),
+      );
+    }
+    if (data.containsKey('type')) {
+      context.handle(
+        _typeMeta,
+        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
       );
     }
     if (data.containsKey('create_at')) {
@@ -177,6 +194,10 @@ class $NotebooksTable extends Notebooks
         DriftSqlType.string,
         data['${effectivePrefix}lock'],
       ),
+      type: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type'],
+      )!,
       createAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}create_at'],
@@ -200,6 +221,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
   final int color;
   final int? sortKey;
   final String? lock;
+  final String type;
   final int createAt;
   final int updateAt;
   const Notebook({
@@ -208,6 +230,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     required this.color,
     this.sortKey,
     this.lock,
+    required this.type,
     required this.createAt,
     required this.updateAt,
   });
@@ -223,6 +246,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     if (!nullToAbsent || lock != null) {
       map['lock'] = Variable<String>(lock);
     }
+    map['type'] = Variable<String>(type);
     map['create_at'] = Variable<int>(createAt);
     map['update_at'] = Variable<int>(updateAt);
     return map;
@@ -237,6 +261,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
           ? const Value.absent()
           : Value(sortKey),
       lock: lock == null && nullToAbsent ? const Value.absent() : Value(lock),
+      type: Value(type),
       createAt: Value(createAt),
       updateAt: Value(updateAt),
     );
@@ -253,6 +278,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       color: serializer.fromJson<int>(json['color']),
       sortKey: serializer.fromJson<int?>(json['sortKey']),
       lock: serializer.fromJson<String?>(json['lock']),
+      type: serializer.fromJson<String>(json['type']),
       createAt: serializer.fromJson<int>(json['createAt']),
       updateAt: serializer.fromJson<int>(json['updateAt']),
     );
@@ -266,6 +292,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       'color': serializer.toJson<int>(color),
       'sortKey': serializer.toJson<int?>(sortKey),
       'lock': serializer.toJson<String?>(lock),
+      'type': serializer.toJson<String>(type),
       'createAt': serializer.toJson<int>(createAt),
       'updateAt': serializer.toJson<int>(updateAt),
     };
@@ -277,6 +304,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     int? color,
     Value<int?> sortKey = const Value.absent(),
     Value<String?> lock = const Value.absent(),
+    String? type,
     int? createAt,
     int? updateAt,
   }) => Notebook(
@@ -285,6 +313,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     color: color ?? this.color,
     sortKey: sortKey.present ? sortKey.value : this.sortKey,
     lock: lock.present ? lock.value : this.lock,
+    type: type ?? this.type,
     createAt: createAt ?? this.createAt,
     updateAt: updateAt ?? this.updateAt,
   );
@@ -295,6 +324,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       color: data.color.present ? data.color.value : this.color,
       sortKey: data.sortKey.present ? data.sortKey.value : this.sortKey,
       lock: data.lock.present ? data.lock.value : this.lock,
+      type: data.type.present ? data.type.value : this.type,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
       updateAt: data.updateAt.present ? data.updateAt.value : this.updateAt,
     );
@@ -308,6 +338,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
           ..write('color: $color, ')
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
+          ..write('type: $type, ')
           ..write('createAt: $createAt, ')
           ..write('updateAt: $updateAt')
           ..write(')'))
@@ -316,7 +347,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
 
   @override
   int get hashCode =>
-      Object.hash(id, name, color, sortKey, lock, createAt, updateAt);
+      Object.hash(id, name, color, sortKey, lock, type, createAt, updateAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -326,6 +357,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
           other.color == this.color &&
           other.sortKey == this.sortKey &&
           other.lock == this.lock &&
+          other.type == this.type &&
           other.createAt == this.createAt &&
           other.updateAt == this.updateAt);
 }
@@ -336,6 +368,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
   final Value<int> color;
   final Value<int?> sortKey;
   final Value<String?> lock;
+  final Value<String> type;
   final Value<int> createAt;
   final Value<int> updateAt;
   final Value<int> rowid;
@@ -345,6 +378,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     this.color = const Value.absent(),
     this.sortKey = const Value.absent(),
     this.lock = const Value.absent(),
+    this.type = const Value.absent(),
     this.createAt = const Value.absent(),
     this.updateAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -355,6 +389,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     this.color = const Value.absent(),
     this.sortKey = const Value.absent(),
     this.lock = const Value.absent(),
+    this.type = const Value.absent(),
     required int createAt,
     required int updateAt,
     this.rowid = const Value.absent(),
@@ -368,6 +403,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     Expression<int>? color,
     Expression<int>? sortKey,
     Expression<String>? lock,
+    Expression<String>? type,
     Expression<int>? createAt,
     Expression<int>? updateAt,
     Expression<int>? rowid,
@@ -378,6 +414,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
       if (color != null) 'color': color,
       if (sortKey != null) 'sort_key': sortKey,
       if (lock != null) 'lock': lock,
+      if (type != null) 'type': type,
       if (createAt != null) 'create_at': createAt,
       if (updateAt != null) 'update_at': updateAt,
       if (rowid != null) 'rowid': rowid,
@@ -390,6 +427,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     Value<int>? color,
     Value<int?>? sortKey,
     Value<String?>? lock,
+    Value<String>? type,
     Value<int>? createAt,
     Value<int>? updateAt,
     Value<int>? rowid,
@@ -400,6 +438,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
       color: color ?? this.color,
       sortKey: sortKey ?? this.sortKey,
       lock: lock ?? this.lock,
+      type: type ?? this.type,
       createAt: createAt ?? this.createAt,
       updateAt: updateAt ?? this.updateAt,
       rowid: rowid ?? this.rowid,
@@ -424,6 +463,9 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     if (lock.present) {
       map['lock'] = Variable<String>(lock.value);
     }
+    if (type.present) {
+      map['type'] = Variable<String>(type.value);
+    }
     if (createAt.present) {
       map['create_at'] = Variable<int>(createAt.value);
     }
@@ -444,6 +486,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
           ..write('color: $color, ')
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
+          ..write('type: $type, ')
           ..write('createAt: $createAt, ')
           ..write('updateAt: $updateAt, ')
           ..write('rowid: $rowid')
@@ -2625,6 +2668,7 @@ typedef $$NotebooksTableCreateCompanionBuilder = NotebooksCompanion Function({
   Value<int> color,
   Value<int?> sortKey,
   Value<String?> lock,
+  Value<String> type,
   required int createAt,
   required int updateAt,
   Value<int> rowid,
@@ -2635,6 +2679,7 @@ typedef $$NotebooksTableUpdateCompanionBuilder = NotebooksCompanion Function({
   Value<int> color,
   Value<int?> sortKey,
   Value<String?> lock,
+  Value<String> type,
   Value<int> createAt,
   Value<int> updateAt,
   Value<int> rowid,
@@ -2695,6 +2740,11 @@ class $$NotebooksTableFilterComposer
 
   ColumnFilters<String> get lock => $composableBuilder(
     column: $table.lock,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get type => $composableBuilder(
+    column: $table.type,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2768,6 +2818,11 @@ class $$NotebooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get createAt => $composableBuilder(
     column: $table.createAt,
     builder: (column) => ColumnOrderings(column),
@@ -2802,6 +2857,9 @@ class $$NotebooksTableAnnotationComposer
 
   GeneratedColumn<String> get lock =>
       $composableBuilder(column: $table.lock, builder: (column) => column);
+
+  GeneratedColumn<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => column);
 
   GeneratedColumn<int> get createAt =>
       $composableBuilder(column: $table.createAt, builder: (column) => column);
@@ -2868,6 +2926,7 @@ class $$NotebooksTableTableManager
                 Value<int> color = const Value.absent(),
                 Value<int?> sortKey = const Value.absent(),
                 Value<String?> lock = const Value.absent(),
+                Value<String> type = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
                 Value<int> updateAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -2877,6 +2936,7 @@ class $$NotebooksTableTableManager
                 color: color,
                 sortKey: sortKey,
                 lock: lock,
+                type: type,
                 createAt: createAt,
                 updateAt: updateAt,
                 rowid: rowid,
@@ -2888,6 +2948,7 @@ class $$NotebooksTableTableManager
                 Value<int> color = const Value.absent(),
                 Value<int?> sortKey = const Value.absent(),
                 Value<String?> lock = const Value.absent(),
+                Value<String> type = const Value.absent(),
                 required int createAt,
                 required int updateAt,
                 Value<int> rowid = const Value.absent(),
@@ -2897,6 +2958,7 @@ class $$NotebooksTableTableManager
                 color: color,
                 sortKey: sortKey,
                 lock: lock,
+                type: type,
                 createAt: createAt,
                 updateAt: updateAt,
                 rowid: rowid,

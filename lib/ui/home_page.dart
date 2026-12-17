@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../blog/blog_service.dart';
 import '../data/app_db.dart';
 import '../lock/app_focus.dart';
 import '../lock/bio_binding.dart';
@@ -13,6 +14,7 @@ import '../richtext/markdown_codec.dart';
 import '../state/app_state.dart';
 import '../sync/sync_engine.dart';
 import '../window_setup.dart';
+import 'blog_dialogs.dart';
 import 'dialogs.dart';
 import 'move_note_dialog.dart';
 import 'note_view.dart';
@@ -239,6 +241,10 @@ class _HomePageState extends State<HomePage> {
             value: 'color',
             enabled: !locked,
             child: const Text('自定义背景色')),
+        PopupMenuItem(
+            value: 'type',
+            enabled: !locked,
+            child: const Text('修改笔记本类型')),
         const PopupMenuDivider(),
         PopupMenuItem(
             value: 'password',
@@ -271,6 +277,8 @@ class _HomePageState extends State<HomePage> {
       await _renameNotebook(notebook);
     } else if (value == 'color') {
       await _customizeNotebookColor(notebook);
+    } else if (value == 'type') {
+      await _changeNotebookType(notebook);
     } else if (value == 'password') {
       await setNotebookPasswordFlow(context, state, notebook.id);
     } else if (value == 'removePassword') {
@@ -284,6 +292,29 @@ class _HomePageState extends State<HomePage> {
     final color = await pickNotebookColor(context, initial: notebook.color);
     if (color != null) {
       await state.setNotebookColor(notebook.id, color);
+    }
+  }
+
+  Future<void> _changeNotebookType(Notebook notebook) async {
+    final picked =
+        await pickNotebookType(context, current: notebook.type);
+    if (picked == null || picked == notebook.type || !mounted) {
+      return;
+    }
+    await state.setNotebookType(notebook.id, picked);
+    if (!mounted) {
+      return;
+    }
+    if (picked == AppDb.notebookTypeBlog) {
+      final config = await state.blog.configFor(notebook.id);
+      if (!mounted) {
+        return;
+      }
+      _snack(config.publishConfigured
+          ? '已设为博客笔记本，笔记右键可发布到博客'
+          : '已设为博客笔记本，去设置 → 博客填写仓库与令牌后即可发布');
+    } else {
+      _snack('已改回普通笔记本');
     }
   }
 
@@ -351,6 +382,9 @@ class _HomePageState extends State<HomePage> {
     final index = state.notes.indexWhere((n) => n.id == note.id);
     final locked = state.isNoteLocked(note.id);
     final hasPassword = state.noteLock(note.id)?.active == true;
+    final isBlog = state.isBlogNotebook(note.notebookId) &&
+        note.deletedAt == null;
+    final blogRecord = state.blogRecords[note.id];
     final value = await showMenu<String>(
       context: context,
       position: RelativeRect.fromRect(
@@ -385,6 +419,16 @@ class _HomePageState extends State<HomePage> {
             value: 'move',
             enabled: !locked,
             child: const Text('移动到…')),
+        if (isBlog)
+          PopupMenuItem(
+              value: 'publish',
+              enabled: !locked,
+              child: Text(blogRecord == null ? '发布到博客' : '更新博客文章')),
+        if (isBlog && blogRecord != null)
+          PopupMenuItem(
+              value: 'unpublish',
+              enabled: !locked,
+              child: const Text('撤回博客文章')),
         PopupMenuItem(
             value: 'password',
             child: Text(hasPassword ? '修改密码' : '设置密码')),
@@ -411,6 +455,10 @@ class _HomePageState extends State<HomePage> {
       await _switchNoteFormat(note);
     } else if (value == 'move') {
       await _moveNotesFromList(note);
+    } else if (value == 'publish') {
+      await _publishNoteFromList(note);
+    } else if (value == 'unpublish') {
+      await _unpublishNoteFromList(note);
     } else if (value == 'password') {
       await setNotePasswordFlow(context, state, note.id);
     } else if (value == 'removePassword') {
@@ -453,6 +501,126 @@ class _HomePageState extends State<HomePage> {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('转换失败：内容规范化不稳定，已保持原格式')));
     }
+  }
+
+  Future<void> _publishNoteFromList(Note note) async {
+    final fresh = await state.db.getNote(note.id);
+    if (!mounted) {
+      return;
+    }
+    final config = await state.blog.configFor(fresh.notebookId);
+    if (!mounted) {
+      return;
+    }
+    if (!config.publishConfigured) {
+      _snack('未配置博客仓库与令牌，先在设置 → 博客里填写');
+      await _openSettings();
+      return;
+    }
+    final record = state.blogRecords[fresh.id];
+    final meta =
+        await showBlogPublishDialog(context, note: fresh, record: record);
+    if (meta == null || !mounted) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final progressRoute = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.5)),
+              const SizedBox(width: 16),
+              Text(record == null ? '正在发布到博客…' : '正在更新博客文章…'),
+            ],
+          ),
+        ),
+      ),
+    );
+    navigator.push(progressRoute);
+    final BlogPublishOutcome outcome;
+    try {
+      outcome = await state.publishBlogNote(fresh, meta);
+    } finally {
+      if (progressRoute.isActive) {
+        navigator.removeRoute(progressRoute);
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    if (!outcome.ok) {
+      _snack(outcome.error ?? '发布失败');
+      return;
+    }
+    final link = outcome.permalink;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(record == null ? '已发布到博客' : '博客文章已更新'),
+      action: link == null
+          ? null
+          : SnackBarAction(
+              label: '复制链接',
+              onPressed: () =>
+                  Clipboard.setData(ClipboardData(text: link)),
+            ),
+    ));
+  }
+
+  Future<void> _unpublishNoteFromList(Note note) async {
+    final record = state.blogRecords[note.id];
+    if (record == null) {
+      return;
+    }
+    final ok = await confirm(context,
+        title: '撤回博客文章',
+        message: '将从博客仓库删除「${record.title}」并触发重建。\n'
+            '已上传的图片会保留，笔记本身不受影响。',
+        confirmLabel: '撤回',
+        danger: true);
+    if (!ok || !mounted) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final progressRoute = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.5)),
+              const SizedBox(width: 16),
+              const Text('正在撤回…'),
+            ],
+          ),
+        ),
+      ),
+    );
+    navigator.push(progressRoute);
+    final String? error;
+    try {
+      error = await state.unpublishBlogNote(note.id);
+    } finally {
+      if (progressRoute.isActive) {
+        navigator.removeRoute(progressRoute);
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    _snack(error ?? '已撤回博客文章');
   }
 
   Future<void> _moveNotesFromList(Note note) async {
