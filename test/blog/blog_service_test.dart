@@ -11,7 +11,7 @@ import 'package:onenote/data/attachment_store.dart';
 import 'package:onenote/state/app_state.dart';
 
 import 'fake_github.dart';
-import 'volantis_fixture.dart';
+import 'fluid_fixture.dart';
 
 Uint8List utf8Bytes(String s) => Uint8List.fromList(utf8.encode(s));
 
@@ -42,12 +42,12 @@ void main() {
   var now = 1700000000000;
 
   setUpAll(() async {
-    fixture = await loadVolantisFixture();
+    fixture = await loadFluidFixture();
   });
 
   setUp(() async {
     now = 1700000000000;
-    useVolantisFixture(fixture);
+    useFluidFixture(fixture);
     supportDir = Directory.systemTemp.createTempSync('onenote_blog_test');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -72,7 +72,7 @@ void main() {
   });
 
   tearDown(() async {
-    volantisAssetLoaderOverride = null;
+    fluidAssetLoaderOverride = null;
     state.dispose();
     await db.close();
     supportDir.deleteSync(recursive: true);
@@ -105,8 +105,8 @@ void main() {
     final files = siteFiles();
     expect(files.keys,
         containsAll(['index.html', '2026/12/07/hello/index.html',
-          'archives/index.html', 'tags/index.html', 'content.json',
-          '404.html', 'css/style.css', 'js/app.js']));
+          'archives/index.html', 'tags/index.html', 'local-search.xml',
+          '404.html', 'css/main.css', 'js/boot.js']));
     expect(utf8.decode(files['2026/12/07/hello/index.html']!),
         contains('正文内容'));
     expect(utf8.decode(files['index.html']!), contains('你好'));
@@ -206,7 +206,7 @@ void main() {
     expect(outcome.ok, isTrue, reason: outcome.error);
     expect(siteFiles()['img/$sha.png'], png);
     expect(utf8.decode(siteFiles()['2026/12/07/pic/index.html']!),
-        contains('<img fancybox src="/img/$sha.png" alt="照片" width="420">'));
+        contains('<img src="/img/$sha.png" alt="照片" width="420">'));
 
     github.requests.clear();
     final again = await state.publishBlogNote(note, meta('pic'));

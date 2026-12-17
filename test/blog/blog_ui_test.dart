@@ -17,7 +17,7 @@ import 'package:onenote/ui/theme.dart';
 import 'package:onenote/ui/widgets.dart';
 
 import 'fake_github.dart';
-import 'volantis_fixture.dart';
+import 'fluid_fixture.dart';
 
 void main() {
   late FakeGithub github;
@@ -46,7 +46,7 @@ void main() {
     late Notebook normal;
     late Note post;
     await tester.runAsync(() async {
-      useVolantisFixture(await loadVolantisFixture());
+      useFluidFixture(await loadFluidFixture());
       blog = await db.createNotebook('博客本');
       await db.setNotebookType(blog.id, AppDb.notebookTypeBlog);
       normal = await db.createNotebook('生活');
@@ -62,7 +62,7 @@ void main() {
       }
       await state.init();
     });
-    addTearDown(() => volantisAssetLoaderOverride = null);
+    addTearDown(() => fluidAssetLoaderOverride = null);
     await tester.pumpWidget(MaterialApp(
       theme: buildInkTheme(Brightness.dark),
       home: HomePage(state: state),

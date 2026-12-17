@@ -452,7 +452,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
                       const SizedBox(height: spaceLg),
                       Text(
                         '发布管道：笔记右键「发布到博客」→ 本机把全部已发布笔记渲染成'
-                        '完整静态站点（Volantis 主题）→ 按文件差异增量推送到部署仓库'
+                        '完整静态站点（Fluid 主题）→ 按文件差异增量推送到部署仓库'
                         '（GitHub Pages）。配置服务器后，成品会按提交差异增量镜像到服务器，'
                         '直接由 nginx / caddy 伺服。全程不依赖 hexo。'
                         '令牌与服务器凭据只存本机，不参与笔记同步。',

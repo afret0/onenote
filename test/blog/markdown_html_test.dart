@@ -8,8 +8,9 @@ void main() {
     expect(r.html, contains('<figure class="highlight dart">'));
     expect(r.html, contains('<td class="gutter"><pre>'
         '<span class="line">1</span><br><span class="line">2</span>'));
-    expect(r.html, contains('<span class="line">var a = 1;</span>'));
-    expect(r.html, isNot(contains('<pre><code')));
+    expect(r.html, contains('<td class="code"><pre><code class="hljs dart">'
+        'var a = 1;<br>print(a);</code></pre></td>'));
+    expect(r.html, isNot(contains('<pre><code>')));
   });
 
   test('code without language uses plaintext and escapes html', () {

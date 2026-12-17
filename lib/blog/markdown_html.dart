@@ -95,12 +95,13 @@ String _hexoCodeFigure(String lang, String escapedCode,
       body.write('<br>');
     }
     gutter.write('<span class="line">${i + 1}</span>');
-    body.write('<span class="line">${siteHtmlEscape(lines[i])}</span>');
+    body.write(siteHtmlEscape(lines[i]));
   }
   final name = lang.isEmpty ? plainLang : lang;
   return '<figure class="highlight ${siteHtmlEscape(name)}">'
       '<table><tr><td class="gutter"><pre>$gutter</pre></td>'
-      '<td class="code"><pre>$body</pre></td></tr></table></figure>';
+      '<td class="code"><pre><code class="hljs ${siteHtmlEscape(name)}">'
+      '$body</code></pre></td></tr></table></figure>';
 }
 
 MarkdownRenderResult renderSiteMarkdown(

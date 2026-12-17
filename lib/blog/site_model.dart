@@ -141,17 +141,40 @@ class SiteIdentity {
   const SiteIdentity({
     this.title = "Afreto's blog",
     this.subtitle = '由我自横',
+    this.brand = 'Afreto~',
     this.author = 'Afreto',
     this.avatar = 'https://github.com/afret0.png',
+    this.iconUrl =
+        'https://raw.githubusercontent.com/Afret1/image/master/img/202205201554336.png',
     this.coverImg =
         'https://raw.githubusercontent.com/Afret1/image/master/img/202204051301766.png',
+    this.typedSubtitle = '歇于雁荡山大龙湫,及三更梦中,星火满天,喜不成寐,赤足跳入草莽中~',
+    this.postBannerImg =
+        'https://raw.githubusercontent.com/Afret1/image/master/img/202204051313924.png',
+    this.archivesBannerImg =
+        'https://raw.githubusercontent.com/Afret1/image/master/img/202204051314140.png',
+    this.archivesSubtitle = '好读书 不求甚解 每有会意 便欣然忘食~',
+    this.tagsBannerImg =
+        'https://raw.githubusercontent.com/Afret1/image/master/img/202204051315437.png',
+    this.tagsSubtitle = 'do mi mi mi re do, do la so, so so mi la so, re mi re do la re~',
+    this.aboutBannerImg =
+        'https://img-1257201803.cos.ap-nanjing.myqcloud.com//20220309134615.jpg',
     this.footerMotto = '遇事不决,可问春风~',
   });
 
   final String title;
   final String subtitle;
+  final String brand;
   final String author;
   final String avatar;
+  final String iconUrl;
   final String coverImg;
+  final String typedSubtitle;
+  final String postBannerImg;
+  final String archivesBannerImg;
+  final String archivesSubtitle;
+  final String tagsBannerImg;
+  final String tagsSubtitle;
+  final String aboutBannerImg;
   final String footerMotto;
 }

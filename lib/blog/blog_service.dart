@@ -15,8 +15,8 @@ import 'github_store.dart';
 import 'site_model.dart';
 import 'site_publisher.dart';
 import 'site_renderer.dart';
-import 'volantis_assets.dart';
-import 'volantis_templates.dart';
+import 'fluid_assets.dart';
+import 'fluid_templates.dart';
 
 export 'github_store.dart' show gitBlobSha;
 
@@ -281,8 +281,8 @@ class BlogService {
     _SiteContent content,
     String message,
   ) async {
-    final assets = await VolantisAssets.load();
-    final site = VolantisSite(
+    final assets = await FluidAssets.load();
+    final site = FluidSite(
       identity: const SiteIdentity(),
       siteUrl: config.effectiveSiteUrl,
       posts: content.posts,
