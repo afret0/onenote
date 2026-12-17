@@ -22,30 +22,31 @@ void main() {
       expect(BlogConfig.normalizeSiteUrl(''), '');
     });
 
-    test('dir strips edge slashes', () {
-      expect(BlogConfig.normalizeDir('/source/img/'), 'source/img');
-      expect(BlogConfig.normalizeDir('  '), '');
-    });
   });
 
   group('effective defaults', () {
-    test('empty config falls back to hexo conventions', () {
-      const config = BlogConfig(repo: 'afret0/myblog', token: 't');
-      expect(config.effectiveBranch, 'master');
-      expect(config.effectivePostsDir, 'source/_posts');
-      expect(config.effectiveImgDir, 'source/img');
+    test('deploy defaults', () {
+      const config = BlogConfig(
+          deployRepo: 'afret0/afret0.github.io', token: 't');
       expect(config.effectiveDeployRepo, 'afret0/afret0.github.io');
       expect(config.effectiveDeployBranch, 'master');
       expect(config.effectiveSftpPort, 22);
       expect(config.publishConfigured, isTrue);
+      expect(
+          const BlogConfig(deployRepo: 'afret0', token: 't')
+              .publishConfigured,
+          isFalse);
     });
 
-    test('publish requires repo and token', () {
-      expect(const BlogConfig(repo: 'afret0/myblog').publishConfigured,
+    test('publish requires deploy repo and token', () {
+      expect(
+          const BlogConfig(deployRepo: 'afret0/afret0.github.io')
+              .publishConfigured,
           isFalse);
       expect(const BlogConfig(token: 't').publishConfigured, isFalse);
       expect(
-          const BlogConfig(repo: 'not-a-repo', token: 't').publishConfigured,
+          const BlogConfig(deployRepo: 'not-a-repo', token: 't')
+              .publishConfigured,
           isFalse);
     });
 
@@ -71,18 +72,11 @@ void main() {
           isTrue);
     });
 
-    test('img site path strips source prefix', () {
-      const config = BlogConfig(imgDir: 'source/img');
-      expect(config.imgSitePath('ab' * 32, '.png'), '/img/${'ab' * 32}.png');
-      const custom = BlogConfig(imgDir: 'static/pics');
-      expect(custom.imgSitePath('cd' * 32, '.jpg'),
-          '/static/pics/${'cd' * 32}.jpg');
-    });
   });
 
   group('override merge', () {
     const global = BlogConfig(
-      repo: 'afret0/myblog',
+      deployRepo: 'afret0/afret0.github.io',
       token: 'global-token',
       siteUrl: 'https://blog.afreto.top',
       sftpHost: 'global-host',
@@ -96,32 +90,37 @@ void main() {
       expect(global.mergedWith(null), same(global));
       expect(
           global
-              .mergedWith(
-                  const BlogOverride(enabled: false, repo: 'other/repo'))
-              .repo,
-          'afret0/myblog');
+              .mergedWith(const BlogOverride(
+                  enabled: false, deployRepo: 'other/repo'))
+              .deployRepo,
+          'afret0/afret0.github.io');
     });
 
     test('empty fields fall back, filled fields win', () {
       final merged = global.mergedWith(const BlogOverride(
         enabled: true,
-        repo: 'other/blog',
+        deployRepo: 'other/other.github.io',
         mirrorEnabled: false,
       ));
-      expect(merged.repo, 'other/blog');
+      expect(merged.deployRepo, 'other/other.github.io');
       expect(merged.token, 'global-token');
       expect(merged.siteUrl, 'https://blog.afreto.top');
       expect(merged.sftpHost, 'global-host');
       expect(merged.mirrorEnabled, isFalse);
       expect(merged.effectiveDeployRepo, 'other/other.github.io');
+      expect(
+          global
+              .mergedWith(const BlogOverride(enabled: true))
+              .effectiveDeployRepo,
+          'afret0/afret0.github.io');
     });
 
     test('override json roundtrip keeps only filled fields', () {
       const override = BlogOverride(
-          enabled: true, repo: 'other/blog', mirrorEnabled: false);
+          enabled: true, deployRepo: 'other/blog', mirrorEnabled: false);
       final decoded = BlogOverride.decode(override.encode())!;
       expect(decoded.enabled, isTrue);
-      expect(decoded.repo, 'other/blog');
+      expect(decoded.deployRepo, 'other/blog');
       expect(decoded.token, '');
       expect(decoded.mirrorEnabled, isFalse);
       expect(BlogOverride.decode(''), isNull);
@@ -167,6 +166,27 @@ void main() {
       final legacy = BlogPublishRecord.decode('{"path":"p","filename":"f",'
           '"title":"t","dateMs":1,"tags":[],"publishedAt":2}')!;
       expect(legacy.extraFront, isEmpty);
+    });
+
+    test('about page roundtrip and permalink', () {
+      const record = BlogPublishRecord(
+        path: 'about/index.html',
+        filename: 'about',
+        title: '关于',
+        dateMs: 1,
+        tags: [],
+        publishedAt: 2,
+        page: 'about',
+      );
+      final decoded = BlogPublishRecord.decode(record.encode())!;
+      expect(decoded.page, 'about');
+      expect(decoded.permalink('https://blog.afreto.top'),
+          'https://blog.afreto.top/about/');
+      expect(
+          BlogPublishRecord.decode('{"path":"p","filename":"f",'
+                  '"title":"t","dateMs":1,"tags":[],"publishedAt":2}')!
+              .page,
+          'post');
     });
 
     test('permalink follows year/month/day/title', () {

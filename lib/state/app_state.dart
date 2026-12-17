@@ -56,8 +56,7 @@ class AppState extends ChangeNotifier {
       this.spaceId,
       AppDb? globalDb,
       http.Client? blogHttpClient,
-      BlogSftpConnect? blogSftpConnect,
-      Future<void> Function(Duration)? blogSleep})
+      BlogSftpConnect? blogSftpConnect})
       : globalDb = globalDb ?? db {
     vault = ContentVault(db,
         attachments: () => attachments, diskCache: () => decryptCache);
@@ -73,8 +72,7 @@ class AppState extends ChangeNotifier {
         db: db,
         vault: vault,
         httpClient: blogHttpClient,
-        sftpConnect: blogSftpConnect,
-        sleep: blogSleep);
+        sftpConnect: blogSftpConnect);
     blog.onChanged = () {
       if (!_disposed) {
         notifyListeners();
@@ -1069,23 +1067,6 @@ class AppState extends ChangeNotifier {
     final outcome = await blog.publishNote(note: note, meta: meta);
     if (outcome.ok) {
       await refresh();
-      final config = outcome.config;
-      final commit = outcome.commitSha;
-      if (commit != null &&
-          config != null &&
-          config.mirrorEnabled &&
-          config.sftpConfigured &&
-          !kIsWeb) {
-        unawaited(blog
-            .mirrorNow(
-                notebookId: note.notebookId, waitForSourceSha: commit)
-            .then((mirror) {
-          if (mirror.error != null) {
-            developer.log(
-                'skip, 发布后自动镜像未成功, noteId: ${note.id}, err: ${mirror.error}');
-          }
-        }));
-      }
     }
     return outcome;
   }

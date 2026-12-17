@@ -70,11 +70,13 @@ class _BlogPublishDialogState extends State<_BlogPublishDialog> {
   late final TextEditingController _filename;
   late final TextEditingController _date;
   late final TextEditingController _tags;
+  late bool _asAbout;
 
   @override
   void initState() {
     super.initState();
     final record = widget.record;
+    _asAbout = record?.page == 'about';
     _title = TextEditingController(text: widget.note.title);
     _filename = TextEditingController(
         text: record?.filename.isNotEmpty == true
@@ -106,11 +108,24 @@ class _BlogPublishDialogState extends State<_BlogPublishDialog> {
 
   bool get _valid =>
       _title.text.trim().isNotEmpty &&
-      _filenameError == null &&
-      blogParseDate(_date.text) != null;
+      (_asAbout ||
+          (_filenameError == null && blogParseDate(_date.text) != null));
 
   void _submit() {
     if (!_valid) {
+      return;
+    }
+    if (_asAbout) {
+      Navigator.pop(
+          context,
+          BlogPostMeta(
+            title: _title.text.trim(),
+            filename: 'about',
+            dateMs: widget.record?.dateMs ?? widget.note.createAt,
+            tags: const [],
+            extraFront: widget.record?.extraFront ?? const [],
+            page: 'about',
+          ));
       return;
     }
     final tags = <String>[];
@@ -149,38 +164,48 @@ class _BlogPublishDialogState extends State<_BlogPublishDialog> {
                 decoration: const InputDecoration(labelText: '文章标题'),
                 onChanged: (_) => setState(() {}),
               ),
-              const SizedBox(height: spaceSm),
-              TextField(
-                controller: _filename,
-                decoration: InputDecoration(
-                  labelText: '文件名',
-                  suffixText: '.md',
-                  helperText: '决定文章链接，发布后保持不变',
-                  errorText: _filenameError,
-                ),
-                onChanged: (_) => setState(() {}),
+              CheckboxListTile(
+                value: _asAbout,
+                onChanged: (value) =>
+                    setState(() => _asAbout = value ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('发布为关于页'),
+                subtitle: const Text('发布到 /about/，不进首页列表；同一站点仅一篇'),
               ),
-              const SizedBox(height: spaceSm),
-              TextField(
-                controller: _date,
-                decoration: InputDecoration(
-                  labelText: '发布日期',
-                  helperText: '格式 2026-12-17 09:30:00，决定链接里的年月日',
-                  errorText: blogParseDate(_date.text) == null
-                      ? '日期格式无效'
-                      : null,
+              if (!_asAbout) ...[
+                TextField(
+                  controller: _filename,
+                  decoration: InputDecoration(
+                    labelText: '文件名',
+                    helperText: '决定文章链接，改名会改变链接',
+                    errorText: _filenameError,
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: spaceSm),
-              TextField(
-                controller: _tags,
-                decoration: const InputDecoration(
-                  labelText: '标签',
-                  helperText: '逗号分隔，可留空',
+                const SizedBox(height: spaceSm),
+                TextField(
+                  controller: _date,
+                  decoration: InputDecoration(
+                    labelText: '发布日期',
+                    helperText: '格式 2026-12-17 09:30:00，决定链接里的年月日',
+                    errorText: blogParseDate(_date.text) == null
+                        ? '日期格式无效'
+                        : null,
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
-                onChanged: (_) => setState(() {}),
-              ),
+                const SizedBox(height: spaceSm),
+                TextField(
+                  controller: _tags,
+                  decoration: const InputDecoration(
+                    labelText: '标签',
+                    helperText: '逗号分隔，可留空',
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
             ],
           ),
         ),

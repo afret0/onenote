@@ -1,0 +1,19 @@
+html[color-scheme=dark] pre code.hljs{display:block;overflow-x:auto;padding:1em}html[color-scheme=dark] code.hljs{padding:3px 5px}html[color-scheme=dark] /*!
+  Theme: GitHub Dark
+  Description: Dark theme as seen on github.com
+  Author: github.com
+  Maintainer: @Hirse
+  Updated: 2021-05-15
+
+  Outdated base version: https://github.com/primer/github-syntax-dark
+  Current colors taken from GitHub's CSS
+*/.hljs{color:#c9d1d9;background:#0d1117}html[color-scheme=dark] .hljs-doctag,.hljs-keyword,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_{color:#ff7b72}html[color-scheme=dark] .hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_{color:#d2a8ff}html[color-scheme=dark] .hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable{color:#79c0ff}html[color-scheme=dark] .hljs-meta .hljs-string,.hljs-regexp,.hljs-string{color:#a5d6ff}html[color-scheme=dark] .hljs-built_in,.hljs-symbol{color:#ffa657}html[color-scheme=dark] .hljs-code,.hljs-comment,.hljs-formula{color:#8b949e}html[color-scheme=dark] .hljs-name,.hljs-quote,.hljs-selector-pseudo,.hljs-selector-tag{color:#7ee787}html[color-scheme=dark] .hljs-subst{color:#c9d1d9}html[color-scheme=dark] .hljs-section{color:#1f6feb;font-weight:700}html[color-scheme=dark] .hljs-bullet{color:#f2cc60}html[color-scheme=dark] .hljs-emphasis{color:#c9d1d9;font-style:italic}html[color-scheme=dark] .hljs-strong{color:#c9d1d9;font-weight:700}html[color-scheme=dark] .hljs-addition{color:#aff5b4;background-color:#033a16}html[color-scheme=dark] .hljs-deletion{color:#ffdcd7;background-color:#67060c}@media (prefers-color-scheme: dark){html:not([color-scheme=light]) pre code.hljs{display:block;overflow-x:auto;padding:1em}html:not([color-scheme=light]) code.hljs{padding:3px 5px}html:not([color-scheme=light]) /*!
+  Theme: GitHub Dark
+  Description: Dark theme as seen on github.com
+  Author: github.com
+  Maintainer: @Hirse
+  Updated: 2021-05-15
+
+  Outdated base version: https://github.com/primer/github-syntax-dark
+  Current colors taken from GitHub's CSS
+*/.hljs{color:#c9d1d9;background:#0d1117}html:not([color-scheme=light]) .hljs-doctag,.hljs-keyword,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_{color:#ff7b72}html:not([color-scheme=light]) .hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_{color:#d2a8ff}html:not([color-scheme=light]) .hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable{color:#79c0ff}html:not([color-scheme=light]) .hljs-meta .hljs-string,.hljs-regexp,.hljs-string{color:#a5d6ff}html:not([color-scheme=light]) .hljs-built_in,.hljs-symbol{color:#ffa657}html:not([color-scheme=light]) .hljs-code,.hljs-comment,.hljs-formula{color:#8b949e}html:not([color-scheme=light]) .hljs-name,.hljs-quote,.hljs-selector-pseudo,.hljs-selector-tag{color:#7ee787}html:not([color-scheme=light]) .hljs-subst{color:#c9d1d9}html:not([color-scheme=light]) .hljs-section{color:#1f6feb;font-weight:700}html:not([color-scheme=light]) .hljs-bullet{color:#f2cc60}html:not([color-scheme=light]) .hljs-emphasis{color:#c9d1d9;font-style:italic}html:not([color-scheme=light]) .hljs-strong{color:#c9d1d9;font-weight:700}html:not([color-scheme=light]) .hljs-addition{color:#aff5b4;background-color:#033a16}html:not([color-scheme=light]) .hljs-deletion{color:#ffdcd7;background-color:#67060c}}

@@ -114,19 +114,14 @@ Future<BlogMirrorOutcome> runBlogMirror({
   required BlogConfig config,
   required GithubStore siteStore,
   required BlogSftpConnect connect,
-  GithubStore? sourceStore,
-  String? waitForSourceSha,
+  Uint8List? Function(String sha)? localBlob,
   BlogMirrorState? lastState,
-  Duration buildBudget = const Duration(minutes: 8),
-  Duration pollInterval = const Duration(seconds: 10),
-  Future<void> Function(Duration)? sleep,
   void Function(String stage, int done, int total)? onProgress,
   String? knownFingerprint,
   void Function(String fingerprint)? rememberFingerprint,
   bool Function()? isCancelled,
   int Function()? clock,
 }) async {
-  final wait = sleep ?? (d) => Future<void>.delayed(d);
   final now = clock ?? () => DateTime.now().millisecondsSinceEpoch;
   final cancelled = isCancelled ?? () => false;
   if (!config.sftpConfigured) {
@@ -143,35 +138,6 @@ Future<BlogMirrorOutcome> runBlogMirror({
       target: target, headSha: head, mirroredAt: now(), files: files);
 
   try {
-    if (waitForSourceSha != null && sourceStore != null) {
-      final deadline = now() + buildBudget.inMilliseconds;
-      onProgress?.call('等待云端构建', 0, 0);
-      while (true) {
-        if (cancelled()) {
-          return BlogMirrorOutcome(
-              ran: true, error: '已取消', state: snapshot(base.headSha));
-        }
-        final runs = await sourceStore.runsForSha(waitForSourceSha);
-        final done = runs.where((r) => r.completed).toList();
-        if (done.any((r) => r.success)) {
-          break;
-        }
-        if (done.isNotEmpty && done.every((r) => !r.success)) {
-          return BlogMirrorOutcome(
-              ran: true,
-              error: '云端构建失败（${done.first.conclusion}），未镜像',
-              state: snapshot(base.headSha));
-        }
-        if (now() >= deadline) {
-          return BlogMirrorOutcome(
-              ran: true,
-              error: '等待云端构建超时，稍后可手动镜像',
-              state: snapshot(base.headSha));
-        }
-        await wait(pollInterval);
-      }
-    }
-
     final head = await siteStore.headSha(config.effectiveDeployBranch);
     if (head == base.headSha && base.files.isNotEmpty) {
       return BlogMirrorOutcome(ran: true, state: snapshot(head));
@@ -196,7 +162,7 @@ Future<BlogMirrorOutcome> runBlogMirror({
               removed: removed,
               state: snapshot(base.headSha));
         }
-        final bytes = await siteStore.blob(entry.sha);
+        final bytes = localBlob?.call(entry.sha) ?? await siteStore.blob(entry.sha);
         await session.put(entry.path, bytes);
         files[entry.path] = entry.sha;
         uploaded++;

@@ -513,7 +513,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (!config.publishConfigured) {
-      _snack('未配置博客仓库与令牌，先在设置 → 博客里填写');
+      _snack('未配置博客部署仓库与令牌，先在设置 → 博客里填写');
       await _openSettings();
       return;
     }
@@ -580,7 +580,7 @@ class _HomePageState extends State<HomePage> {
     }
     final ok = await confirm(context,
         title: '撤回博客文章',
-        message: '将从博客仓库删除「${record.title}」并触发重建。\n'
+        message: '将从博客删除「${record.title}」并重建站点。\n'
             '已上传的图片会保留，笔记本身不受影响。',
         confirmLabel: '撤回',
         danger: true);

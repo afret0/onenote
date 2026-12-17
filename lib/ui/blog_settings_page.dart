@@ -29,11 +29,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
   BlogConfig _global = const BlogConfig();
   Map<String, BlogOverride?> _overrides = {};
 
-  final _repo = TextEditingController();
-  final _branch = TextEditingController();
   final _token = TextEditingController();
-  final _postsDir = TextEditingController();
-  final _imgDir = TextEditingController();
   final _siteUrl = TextEditingController();
   final _deployRepo = TextEditingController();
   final _deployBranch = TextEditingController();
@@ -46,11 +42,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
   final _sftpDir = TextEditingController();
 
   List<TextEditingController> get _controllers => [
-        _repo,
-        _branch,
         _token,
-        _postsDir,
-        _imgDir,
         _siteUrl,
         _deployRepo,
         _deployBranch,
@@ -98,11 +90,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
       _overrides = overrides;
       if (_isOverride) {
         final o = override ?? const BlogOverride();
-        _repo.text = o.repo;
-        _branch.text = o.branch;
         _token.text = o.token;
-        _postsDir.text = o.postsDir;
-        _imgDir.text = o.imgDir;
         _siteUrl.text = o.siteUrl;
         _deployRepo.text = o.deployRepo;
         _deployBranch.text = o.deployBranch;
@@ -115,11 +103,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
         _sftpDir.text = o.sftpDir;
         _mirrorEnabled = o.mirrorEnabled ?? global.mirrorEnabled;
       } else {
-        _repo.text = global.repo;
-        _branch.text = global.branch;
         _token.text = global.token;
-        _postsDir.text = global.postsDir;
-        _imgDir.text = global.imgDir;
         _siteUrl.text = global.siteUrl;
         _deployRepo.text = global.deployRepo;
         _deployBranch.text = global.deployBranch;
@@ -137,11 +121,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
   }
 
   BlogConfig _formConfig() => BlogConfig(
-        repo: _repo.text.trim(),
-        branch: _branch.text.trim(),
         token: _token.text.trim(),
-        postsDir: _postsDir.text.trim(),
-        imgDir: _imgDir.text.trim(),
         siteUrl: _siteUrl.text.trim(),
         deployRepo: _deployRepo.text.trim(),
         deployBranch: _deployBranch.text.trim(),
@@ -163,11 +143,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
           widget.notebookId!,
           BlogOverride(
             enabled: true,
-            repo: config.repo,
-            branch: config.branch,
             token: config.token,
-            postsDir: config.postsDir,
-            imgDir: config.imgDir,
             siteUrl: config.siteUrl,
             deployRepo: config.deployRepo,
             deployBranch: config.deployBranch,
@@ -206,28 +182,18 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
     }
   }
 
-  Future<void> _initWorkflow() async {
-    final error = await state.blog.initWorkflow(notebookId: widget.notebookId);
+  Future<void> _rebuildSite() async {
+    final outcome = await state.blog.rebuildNow(notebookId: widget.notebookId);
     if (!mounted) {
       return;
     }
-    final String message;
-    if (error == null) {
-      final config = await state.blog.configFor(widget.notebookId);
-      message = '已写入构建 workflow。请到 ${config.effectiveRepo} 的 '
-          'Settings → Secrets and variables → Actions 添加 DEPLOY_TOKEN'
-          '（对 ${config.effectiveDeployRepo} 有 repo 权限的 PAT），'
-          '之后每次发布都会云端构建并推送到博客仓库';
-    } else if (error.contains('403')) {
-      message = '$error；classic PAT 需勾选 workflow 权限，'
-          'fine-grained PAT 需 Workflows 读写权限';
-    } else {
-      message = error;
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-    }
+    final message = outcome.ok
+        ? (outcome.commitSha == null
+            ? '站点已是最新，无需推送'
+            : '全站已重建并推送到部署仓库')
+        : outcome.error ?? '重建失败';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _mirrorNow() async {
@@ -275,11 +241,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
         notebookId,
         BlogOverride(
           enabled: enabled,
-          repo: existing.repo,
-          branch: existing.branch,
           token: existing.token,
-          postsDir: existing.postsDir,
-          imgDir: existing.imgDir,
           siteUrl: existing.siteUrl,
           deployRepo: existing.deployRepo,
           deployBranch: existing.deployBranch,
@@ -361,51 +323,36 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
                         const SizedBox(height: spaceLg),
                       ],
                       _card([
-                        _field('源仓库（owner/repo）', _repo,
+                        _field('博客地址', _siteUrl,
                             hint: _isOverride
-                                ? _hint('', _global.effectiveRepo)
-                                : 'afret0/myblog'),
-                        _field('分支', _branch,
+                                ? _hint('', _global.effectiveSiteUrl)
+                                : 'https://blog.afreto.top'),
+                        _field('部署仓库（owner/repo）', _deployRepo,
                             hint: _isOverride
-                                ? _hint('', _global.effectiveBranch)
+                                ? _hint('', _global.effectiveDeployRepo)
+                                : 'afret0/afret0.github.io'),
+                        _field('部署分支', _deployBranch,
+                            hint: _isOverride
+                                ? _hint('', _global.effectiveDeployBranch)
                                 : '默认 master'),
                         _field('访问令牌（PAT）', _token,
                             secret: true,
                             hint: _isOverride
                                 ? '沿用全局令牌'
-                                : '需 repo 权限；初始化构建另需 workflow 权限'),
-                        _field('文章目录', _postsDir,
-                            hint: _isOverride
-                                ? _hint('', _global.effectivePostsDir)
-                                : '默认 source/_posts'),
-                        _field('图片目录', _imgDir,
-                            hint: _isOverride
-                                ? _hint('', _global.effectiveImgDir)
-                                : '默认 source/img'),
-                        _field('博客地址', _siteUrl,
-                            hint: _isOverride
-                                ? _hint('', _global.effectiveSiteUrl)
-                                : 'https://blog.afreto.top'),
-                        _field('部署仓库（成品站）', _deployRepo,
-                            hint: _isOverride
-                                ? _hint('', _global.effectiveDeployRepo)
-                                : '默认 owner/owner.github.io'),
-                        _field('部署分支', _deployBranch,
-                            hint: _isOverride
-                                ? _hint('', _global.effectiveDeployBranch)
-                                : '默认 master'),
+                                : '需对部署仓库的 repo 权限'),
                         _saveButton(),
                       ]),
                       const SizedBox(height: spaceLg),
                       _card([
                         _row(
-                          icon: Icons.construction_outlined,
-                          title: '初始化云端构建',
-                          subtitle: '向源仓库写入 GitHub Actions workflow：'
-                              '云端 hexo generate 后推送成品到部署仓库，'
-                              '本机与服务器都不需要安装 hexo',
+                          icon: Icons.refresh_outlined,
+                          title: '重建全站',
+                          subtitle: state.blog.rebuilding
+                              ? '正在本地渲染并推送…'
+                              : '把全部已发布笔记在本地渲染成完整站点，'
+                                  '增量推送到部署仓库（GitHub Pages）',
                           action: '',
-                          onTap: _initWorkflow,
+                          onTap: state.blog.siteWorking ? () {} : _rebuildSite,
                         ),
                       ]),
                       const SizedBox(height: spaceLg),
@@ -436,7 +383,7 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
                           title: '发布后自动镜像',
                           subtitle: kIsWeb
                               ? 'web 端不支持 SFTP，请在桌面 / 移动端使用'
-                              : '发布成功后等云端构建完成，自动增量搬运成品到服务器',
+                              : '发布成功后自动把成品按文件差异增量搬运到服务器',
                           value: _mirrorEnabled,
                           onChanged: (value) =>
                               setState(() => _mirrorEnabled = value),
@@ -504,10 +451,11 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
                       ],
                       const SizedBox(height: spaceLg),
                       Text(
-                        '发布管道：笔记右键「发布到博客」→ 正文与图片推送到源仓库 → '
-                        'GitHub Actions 云端构建 → 成品推送到部署仓库（GitHub Pages）。'
-                        '配置服务器后，成品会按提交差异增量镜像到服务器，直接由 '
-                        'nginx / caddy 伺服。令牌与服务器凭据只存本机，不参与笔记同步。',
+                        '发布管道：笔记右键「发布到博客」→ 本机把全部已发布笔记渲染成'
+                        '完整静态站点（Volantis 主题）→ 按文件差异增量推送到部署仓库'
+                        '（GitHub Pages）。配置服务器后，成品会按提交差异增量镜像到服务器，'
+                        '直接由 nginx / caddy 伺服。全程不依赖 hexo。'
+                        '令牌与服务器凭据只存本机，不参与笔记同步。',
                         style: Theme.of(context)
                             .textTheme
                             .bodySmall

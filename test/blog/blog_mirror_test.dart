@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:onenote/blog/blog_config.dart';
 import 'package:onenote/blog/blog_mirror_core.dart';
-import 'package:onenote/blog/blog_service.dart';
 import 'package:onenote/blog/github_store.dart';
 
 Uint8List bytes(String s) => Uint8List.fromList(utf8.encode(s));
@@ -83,7 +82,6 @@ class FakeSession implements BlogSftpSession {
 }
 
 const sftpConfig = BlogConfig(
-  repo: 'o/myblog',
   token: 't',
   deployRepo: 'o/o.github.io',
   sftpHost: 'h',
@@ -97,9 +95,7 @@ Future<BlogMirrorOutcome> mirror(
   FakeSession session, {
   BlogMirrorState? lastState,
   BlogConfig config = sftpConfig,
-  GithubStore? sourceStore,
-  String? waitForSourceSha,
-  Future<void> Function(Duration)? sleep,
+  Uint8List? Function(String sha)? localBlob,
   int Function()? clock,
   bool Function()? isCancelled,
 }) =>
@@ -111,13 +107,10 @@ Future<BlogMirrorOutcome> mirror(
         remember('fp-1');
         return session;
       },
-      sourceStore: sourceStore,
-      waitForSourceSha: waitForSourceSha,
+      localBlob: localBlob,
       lastState: lastState,
-      sleep: sleep,
       clock: clock,
       isCancelled: isCancelled,
-      pollInterval: const Duration(seconds: 10),
     );
 
 void main() {
@@ -268,83 +261,28 @@ void main() {
     });
   });
 
-  group('wait for cloud build', () {
-    GithubStore sourceWith(List<List<Map<String, dynamic>>> polls) {
-      var i = 0;
-      return GithubStore(
-        repo: 'o/myblog',
-        token: 't',
-        client: MockClient((request) async {
-          expect(request.url.path, '/repos/o/myblog/actions/runs');
-          expect(request.url.queryParameters['head_sha'], 'src-1');
-          final runs = polls[i < polls.length ? i : polls.length - 1];
-          i++;
-          return http.Response(jsonEncode({'workflow_runs': runs}), 200);
-        }),
-      );
-    }
-
-    Map<String, dynamic> run(String status, String conclusion) =>
-        {'id': 1, 'status': status, 'conclusion': conclusion};
-
-    test('polls until success then mirrors', () async {
-      final site = FakeGithubSite({'index.html': 'home'});
+  group('local blob reuse', () {
+    test('localBlob serves bytes without github read', () async {
+      final site = FakeGithubSite({'index.html': 'home', 'css/a.css': 'body{}'});
       final session = FakeSession();
-      var now = 0;
-      final outcome = await mirror(
-        site,
-        session,
-        sourceStore: sourceWith([
-          [run('in_progress', '')],
-          [run('completed', 'success')],
-        ]),
-        waitForSourceSha: 'src-1',
-        clock: () => now,
-        sleep: (d) async {
-          now += d.inMilliseconds;
-        },
-      );
+      final outcome = await mirror(site, session, localBlob: (sha) {
+        if (sha == gitBlobSha(bytes('body{}'))) {
+          return bytes('body{}');
+        }
+        return null;
+      });
       expect(outcome.ok, isTrue);
-      expect(outcome.uploaded, 1);
-      expect(now, 10000);
+      expect(outcome.uploaded, 2);
+      expect(site.blobReads, [gitBlobSha(bytes('home'))]);
     });
 
-    test('failed build reports error without mirroring', () async {
+    test('localBlob miss falls back to github read', () async {
       final site = FakeGithubSite({'index.html': 'home'});
       final session = FakeSession();
-      final outcome = await mirror(
-        site,
-        session,
-        sourceStore: sourceWith([
-          [run('completed', 'failure')],
-        ]),
-        waitForSourceSha: 'src-1',
-        clock: () => 0,
-        sleep: (d) async {},
-      );
-      expect(outcome.ok, isFalse);
-      expect(outcome.error, contains('failure'));
-      expect(session.puts, isEmpty);
-    });
-
-    test('budget exhausted reports timeout', () async {
-      final site = FakeGithubSite({'index.html': 'home'});
-      var now = 0;
-      final outcome = await mirror(
-        site,
-        FakeSession(),
-        sourceStore: sourceWith([
-          [run('in_progress', '')],
-        ]),
-        waitForSourceSha: 'src-1',
-        clock: () => now,
-        sleep: (d) async {
-          now += d.inMilliseconds;
-        },
-      );
-      expect(outcome.ok, isFalse);
-      expect(outcome.error, contains('超时'));
-      expect(now, greaterThanOrEqualTo(const Duration(minutes: 8).inMilliseconds));
+      final outcome =
+          await mirror(site, session, localBlob: (sha) => null);
+      expect(outcome.ok, isTrue);
+      expect(site.blobReads, [gitBlobSha(bytes('home'))]);
     });
   });
 

@@ -1,9 +1,15 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as digest;
 import 'package:http/http.dart' as http;
 
 import 'blog_config.dart';
+
+String gitBlobSha(Uint8List bytes) {
+  final header = utf8.encode('blob ${bytes.length}\u0000');
+  return digest.sha1.convert([...header, ...bytes]).toString();
+}
 
 class GithubFile {
   GithubFile({required this.path, required this.sha, this.bytes});
@@ -19,23 +25,6 @@ class GithubTreeEntry {
   final String path;
   final String sha;
   final int size;
-}
-
-class GithubWorkflowRun {
-  GithubWorkflowRun({
-    required this.id,
-    required this.status,
-    required this.conclusion,
-    required this.createdAt,
-  });
-
-  final int id;
-  final String status;
-  final String conclusion;
-  final DateTime? createdAt;
-
-  bool get completed => status == 'completed';
-  bool get success => completed && conclusion == 'success';
 }
 
 class GithubStore {
@@ -150,6 +139,9 @@ class GithubStore {
           'Accept': 'application/vnd.github.sha',
         })
         .timeout(requestTimeout);
+    if (res.statusCode == 404) {
+      return '';
+    }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw _httpError(res, '读取分支提交');
     }
@@ -187,29 +179,72 @@ class GithubStore {
     return base64Decode((json['content'] as String).replaceAll('\n', ''));
   }
 
-  Future<List<GithubWorkflowRun>> runsForSha(String sha) async {
+  Future<String> createBlob(Uint8List bytes) async {
     final res = await _client
-        .get(
-            _uri('repos/$repo/actions/runs',
-                {'head_sha': sha, 'per_page': '20'}),
-            headers: _headers)
-        .timeout(requestTimeout);
-    final json = await _json(res, '查询构建状态');
-    return [
-      for (final item in (json['workflow_runs'] as List? ?? []))
-        GithubWorkflowRun(
-          id: ((item as Map<String, dynamic>)['id'] as num).toInt(),
-          status: item['status'] as String? ?? '',
-          conclusion: item['conclusion'] as String? ?? '',
-          createdAt: DateTime.tryParse(item['created_at'] as String? ?? ''),
-        ),
-    ];
+        .post(
+          _uri('repos/$repo/git/blobs'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'content': base64Encode(bytes), 'encoding': 'base64'}),
+        )
+        .timeout(uploadTimeout);
+    final json = await _json(res, '上传内容');
+    return json['sha'] as String? ?? '';
   }
 
-  Future<String> putWorkflowFile(String path, String content, String message,
-      String branch, {String? sha}) =>
-      putFile(path, Uint8List.fromList(utf8.encode(content)), message, branch,
-          sha: sha);
+  Future<String> createTree(
+      String baseTree, List<Map<String, dynamic>> entries) async {
+    final res = await _client
+        .post(
+          _uri('repos/$repo/git/trees'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({
+            if (baseTree.isNotEmpty) 'base_tree': baseTree,
+            'tree': entries,
+          }),
+        )
+        .timeout(treeTimeout);
+    final json = await _json(res, '生成文件树');
+    return json['sha'] as String? ?? '';
+  }
+
+  Future<String> createCommit(
+      String message, String treeSha, String parentSha) async {
+    final res = await _client
+        .post(
+          _uri('repos/$repo/git/commits'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'message': message,
+            'tree': treeSha,
+            'parents': [if (parentSha.isNotEmpty) parentSha],
+          }),
+        )
+        .timeout(requestTimeout);
+    final json = await _json(res, '创建提交');
+    return json['sha'] as String? ?? '';
+  }
+
+  Future<void> updateRef(String branch, String commitSha) async {
+    final res = await _client
+        .patch(
+          _uri('repos/$repo/git/refs/heads/$branch'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'sha': commitSha, 'force': false}),
+        )
+        .timeout(requestTimeout);
+    await _json(res, '更新分支');
+  }
+
+  Future<void> createRef(String branch, String commitSha) async {
+    final res = await _client
+        .post(
+          _uri('repos/$repo/git/refs'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'ref': 'refs/heads/$branch', 'sha': commitSha}),
+        )
+        .timeout(requestTimeout);
+    await _json(res, '创建分支');
+  }
 
   void close() => _client.close();
 }

@@ -4,102 +4,16 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:onenote/blog/blog_config.dart';
 import 'package:onenote/blog/blog_mirror_core.dart';
-import 'package:onenote/blog/blog_service.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/attachment_store.dart';
 import 'package:onenote/state/app_state.dart';
 
+import 'fake_github.dart';
+import 'volantis_fixture.dart';
+
 Uint8List utf8Bytes(String s) => Uint8List.fromList(utf8.encode(s));
-
-class FakeGithub {
-  final files = <String, Map<String, Uint8List>>{};
-  final requests = <String>[];
-  String siteHead = 'site-1';
-  List<Map<String, dynamic>> runs = [];
-
-  http.Client client() => MockClient((request) async {
-        final segments = request.url.pathSegments;
-        final repo = '${segments[1]}/${segments[2]}';
-        final rest = segments.sublist(3);
-        final key = rest.join('/');
-        requests.add('${request.method} $repo/$key');
-        final store = files.putIfAbsent(repo, () => {});
-        if (rest.first == 'contents') {
-          final path = rest.sublist(1).join('/');
-          if (request.method == 'GET') {
-            final bytes = store[path];
-            if (bytes == null) {
-              return http.Response('{"message":"Not Found"}', 404);
-            }
-            return http.Response(
-                jsonEncode({
-                  'sha': gitBlobSha(bytes),
-                  'encoding': 'base64',
-                  'content': base64Encode(bytes),
-                }),
-                200);
-          }
-          if (request.method == 'PUT') {
-            final body = jsonDecode(request.body) as Map<String, dynamic>;
-            store[path] =
-                Uint8List.fromList(base64Decode(body['content'] as String));
-            return http.Response(
-                jsonEncode({
-                  'commit': {'sha': 'commit-${requests.length}'}
-                }),
-                200);
-          }
-          if (request.method == 'DELETE') {
-            store.remove(path);
-            return http.Response('{}', 200);
-          }
-        }
-        if (rest.first == 'actions' && rest[1] == 'runs') {
-          return http.Response(jsonEncode({'workflow_runs': runs}), 200);
-        }
-        if (rest.first == 'commits') {
-          return http.Response(siteHead, 200);
-        }
-        if (rest.first == 'git' && rest[1] == 'trees') {
-          return http.Response(
-              jsonEncode({
-                'tree': [
-                  for (final e in store.entries)
-                    {
-                      'path': e.key,
-                      'sha': gitBlobSha(e.value),
-                      'size': e.value.length,
-                      'type': 'blob',
-                    },
-                ],
-              }),
-              200);
-        }
-        if (rest.first == 'git' && rest[1] == 'blobs') {
-          final sha = rest[2];
-          Uint8List? bytes;
-          for (final b in store.values) {
-            if (gitBlobSha(b) == sha) {
-              bytes = b;
-              break;
-            }
-          }
-          if (bytes == null) {
-            return http.Response('{"message":"Not Found"}', 404);
-          }
-          return http.Response(
-              jsonEncode(
-                  {'encoding': 'base64', 'content': base64Encode(bytes)}),
-              200);
-        }
-        return http.Response(
-            'unexpected ${request.method} ${request.url.path}', 500);
-      });
-}
 
 class RecordingSession implements BlogSftpSession {
   final puts = <String, Uint8List>{};
@@ -124,10 +38,16 @@ void main() {
   late FakeGithub github;
   late RecordingSession session;
   late AttachmentStore store;
+  late Map<String, Uint8List> fixture;
   var now = 1700000000000;
+
+  setUpAll(() async {
+    fixture = await loadVolantisFixture();
+  });
 
   setUp(() async {
     now = 1700000000000;
+    useVolantisFixture(fixture);
     supportDir = Directory.systemTemp.createTempSync('onenote_blog_test');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -142,59 +62,68 @@ void main() {
       db,
       blogHttpClient: github.client(),
       blogSftpConnect: (config, known, remember) async => session,
-      blogSleep: (d) async {},
     );
     await state.init();
     await state.blog.saveGlobalConfig(const BlogConfig(
-      repo: 'afret0/myblog',
+      deployRepo: 'afret0/afret0.github.io',
       token: 'tok',
       siteUrl: 'https://blog.afreto.top',
     ));
   });
 
   tearDown(() async {
+    volantisAssetLoaderOverride = null;
     state.dispose();
     await db.close();
     supportDir.deleteSync(recursive: true);
   });
 
-  BlogPostMeta meta(String filename, {String? title}) => BlogPostMeta(
+  BlogPostMeta meta(String filename, {String? title, String page = 'post'}) =>
+      BlogPostMeta(
         title: title ?? filename,
         filename: filename,
         dateMs: DateTime(2026, 12, 7, 9, 30).millisecondsSinceEpoch,
         tags: const ['dart'],
+        page: page,
       );
 
-  test('首发推送到 source/_posts 并记录 permalink', () async {
+  Map<String, Uint8List> siteFiles() =>
+      github.files['afret0/afret0.github.io'] ?? {};
+
+  test('首发全量建站推送到部署仓, 空仓走 bootstrap', () async {
     final nb = await db.createNotebook('博客本');
     await state.setNotebookType(nb.id, AppDb.notebookTypeBlog);
     expect(state.isBlogNotebook(nb.id), isTrue);
     now += 1000;
     final note = await db.createNote(nb.id, title: '你好', content: '正文内容');
-    final outcome = await state.publishBlogNote(note, meta('hello', title: '你好'));
+    final outcome =
+        await state.publishBlogNote(note, meta('hello', title: '你好'));
     expect(outcome.ok, isTrue, reason: outcome.error);
-    expect(outcome.path, 'source/_posts/hello.md');
+    expect(outcome.path, '2026/12/07/hello/index.html');
     expect(outcome.commitSha, isNotNull);
-    expect(outcome.permalink,
-        'https://blog.afreto.top/2026/12/07/hello/');
-    final pushed =
-        utf8.decode(github.files['afret0/myblog']!['source/_posts/hello.md']!);
-    expect(pushed, contains('title: "你好"'));
-    expect(pushed, contains('published: true'));
-    expect(pushed, contains('正文内容'));
+    expect(outcome.permalink, 'https://blog.afreto.top/2026/12/07/hello/');
+    final files = siteFiles();
+    expect(files.keys,
+        containsAll(['index.html', '2026/12/07/hello/index.html',
+          'archives/index.html', 'tags/index.html', 'content.json',
+          '404.html', 'css/style.css', 'js/app.js']));
+    expect(utf8.decode(files['2026/12/07/hello/index.html']!),
+        contains('正文内容'));
+    expect(utf8.decode(files['index.html']!), contains('你好'));
     expect(state.blogRecords[note.id]?.filename, 'hello');
-    expect(github.requests.where((r) => r.startsWith('PUT')).length, 1);
+    expect(github.requests,
+        contains('POST afret0/afret0.github.io/git/refs'));
   });
 
-  test('额外 front matter 随记录保留, 更新发布不丢', () async {
+  test('额外 front matter 保留, hideInList 不进首页但进归档', () async {
     final nb = await db.createNotebook('博客本');
     now += 1000;
-    final note = await db.createNote(nb.id, title: 't', content: 'body');
+    final note = await db.createNote(nb.id, title: '隐藏文', content: 'body');
     final first = await state.publishBlogNote(
         note,
         BlogPostMeta(
-          title: 't',
-          filename: 'keep',
+          title: '隐藏文',
+          filename: 'hidden',
           dateMs: DateTime(2026, 12, 7, 9, 30).millisecondsSinceEpoch,
           tags: const ['dart'],
           extraFront: const ['hideInList: true', 'isTop: true'],
@@ -202,8 +131,13 @@ void main() {
     expect(first.ok, isTrue, reason: first.error);
     expect((await state.blog.recordOf(note.id))?.extraFront,
         ['hideInList: true', 'isTop: true']);
+    final homeMain =
+        utf8.decode(siteFiles()['index.html']!).split('<aside id="l_side"').first;
+    expect(homeMain, isNot(contains('隐藏文')));
+    expect(utf8.decode(siteFiles()['archives/index.html']!),
+        contains('隐藏文'));
     now += 1000;
-    await db.saveNote(note.id, 't', 'changed');
+    await db.saveNote(note.id, '隐藏文', 'changed');
     final fresh = (await state.blog.recordOf(note.id))!;
     final again = await state.publishBlogNote(
         await db.getNote(note.id),
@@ -215,13 +149,14 @@ void main() {
           extraFront: fresh.extraFront,
         ));
     expect(again.ok, isTrue, reason: again.error);
-    final pushed = utf8
-        .decode(github.files['afret0/myblog']!['source/_posts/keep.md']!);
-    expect(pushed, contains('hideInList: true\nisTop: true\n---'));
-    expect(pushed, contains('changed'));
+    expect(
+        utf8.decode(siteFiles()['2026/12/07/hidden/index.html']!),
+        contains('changed'));
+    expect((await state.blog.recordOf(note.id))?.extraFront,
+        ['hideInList: true', 'isTop: true']);
   });
 
-  test('内容未变再发布零 PUT, 改了才推', () async {
+  test('内容未变再发布零提交, 改了才推', () async {
     final nb = await db.createNotebook('博客本');
     now += 1000;
     final note = await db.createNote(nb.id, title: 't', content: 'same');
@@ -229,38 +164,36 @@ void main() {
     expect(first.commitSha, isNotNull);
     github.requests.clear();
     final again = await state.publishBlogNote(note, meta('same'));
-    expect(again.ok, isTrue);
+    expect(again.ok, isTrue, reason: again.error);
     expect(again.commitSha, isNull);
-    expect(github.requests.where((r) => r.startsWith('PUT')), isEmpty);
+    expect(
+        github.requests.where((r) =>
+            r.contains('git/blobs') || r.contains('git/commits')),
+        isEmpty);
 
     now += 1000;
     await db.saveNote(note.id, 't', 'changed');
     final updated =
         await state.publishBlogNote(await db.getNote(note.id), meta('same'));
     expect(updated.commitSha, isNotNull);
-    expect(
-        utf8.decode(
-            github.files['afret0/myblog']!['source/_posts/same.md']!),
+    expect(utf8.decode(siteFiles()['2026/12/07/same/index.html']!),
         contains('changed'));
   });
 
-  test('改文件名删旧建新', () async {
+  test('改文件名旧目录删除新目录生成', () async {
     final nb = await db.createNotebook('博客本');
     now += 1000;
     final note = await db.createNote(nb.id, title: 't', content: 'body');
     await state.publishBlogNote(note, meta('old-name'));
-    github.requests.clear();
     final outcome = await state.publishBlogNote(note, meta('new-name'));
-    expect(outcome.ok, isTrue);
-    expect(outcome.path, 'source/_posts/new-name.md');
-    expect(github.requests,
-        contains('DELETE afret0/myblog/contents/source/_posts/old-name.md'));
-    expect(github.files['afret0/myblog']!.containsKey('source/_posts/old-name.md'),
-        isFalse);
+    expect(outcome.ok, isTrue, reason: outcome.error);
+    expect(outcome.path, '2026/12/07/new-name/index.html');
+    expect(siteFiles().containsKey('2026/12/07/old-name/index.html'), isFalse);
+    expect(siteFiles().containsKey('2026/12/07/new-name/index.html'), isTrue);
     expect(state.blogRecords[note.id]?.filename, 'new-name');
   });
 
-  test('附件随拖宽导出 img 并上传, 未变跳过', () async {
+  test('附件带拖宽导出 img 并上传, 未变跳过', () async {
     final nb = await db.createNotebook('博客本');
     final png = Uint8List.fromList(
         [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
@@ -271,15 +204,14 @@ void main() {
         title: 't', content: '![照片](onenote-asset://$sha)');
     final outcome = await state.publishBlogNote(note, meta('pic'));
     expect(outcome.ok, isTrue, reason: outcome.error);
-    expect(github.files['afret0/myblog']!['source/img/$sha.png'], png);
-    final pushed =
-        utf8.decode(github.files['afret0/myblog']!['source/_posts/pic.md']!);
-    expect(pushed, contains('<img src="/img/$sha.png" alt="照片" width="420">'));
+    expect(siteFiles()['img/$sha.png'], png);
+    expect(utf8.decode(siteFiles()['2026/12/07/pic/index.html']!),
+        contains('<img fancybox src="/img/$sha.png" alt="照片" width="420">'));
 
     github.requests.clear();
     final again = await state.publishBlogNote(note, meta('pic'));
     expect(again.commitSha, isNull);
-    expect(github.requests.where((r) => r.startsWith('PUT')), isEmpty);
+    expect(github.requests.where((r) => r.contains('git/blobs')), isEmpty);
   });
 
   test('本地缺失附件拒绝发布', () async {
@@ -290,7 +222,7 @@ void main() {
     final outcome = await state.publishBlogNote(note, meta('missing'));
     expect(outcome.ok, isFalse);
     expect(outcome.error, contains('本地缺失'));
-    expect(github.requests.where((r) => r.startsWith('PUT')), isEmpty);
+    expect(github.requests.where((r) => r.contains('git/commits')), isEmpty);
   });
 
   test('密文无密钥拒绝发布', () async {
@@ -304,53 +236,76 @@ void main() {
     final outcome = await state.publishBlogNote(stored, meta('secret'));
     expect(outcome.ok, isFalse);
     expect(outcome.error, contains('加密'));
-    expect(github.requests.where((r) => r.startsWith('PUT')), isEmpty);
+    expect(github.requests.where((r) => r.contains('git/commits')), isEmpty);
   });
 
-  test('撤回删除远端文章并清记录', () async {
+  test('它篇已发布笔记密文无密钥时整轮报错点名', () async {
+    final locked = await db.createNotebook('私密本');
+    final open = await db.createNotebook('公开本');
+    now += 1000;
+    final a = await db.createNote(locked.id, title: '秘密文', content: 'a');
+    final b = await db.createNote(open.id, title: '公开文', content: 'b');
+    final first =
+        await state.publishBlogNote(a, meta('secret-post', title: '秘密文'));
+    expect(first.ok, isTrue, reason: first.error);
+    await state.setNotebookPassword(locked.id, 'pass');
+    await state.lockApp();
+    state.vault.forget('notebook:${locked.id}');
+    final outcome = await state.publishBlogNote(b, meta('open-post'));
+    expect(outcome.ok, isFalse);
+    expect(outcome.error, contains('《秘密文》'));
+    expect(outcome.error, contains('加密'));
+  });
+
+  test('撤回重建站点删除文章目录并清记录', () async {
     final nb = await db.createNotebook('博客本');
     now += 1000;
     final note = await db.createNote(nb.id, title: 't', content: 'body');
     await state.publishBlogNote(note, meta('bye'));
-    github.requests.clear();
     final error = await state.unpublishBlogNote(note.id);
     expect(error, isNull);
-    expect(github.requests,
-        contains('DELETE afret0/myblog/contents/source/_posts/bye.md'));
+    expect(siteFiles().containsKey('2026/12/07/bye/index.html'), isFalse);
+    expect(utf8.decode(siteFiles()['index.html']!), isNot(contains('bye')));
     expect(state.blogRecords.containsKey(note.id), isFalse);
     expect(await state.blog.recordOf(note.id), isNull);
   });
 
-  test('笔记本独立配置覆盖全局仓库', () async {
+  test('笔记本独立配置覆盖全局部署仓库', () async {
     final nb = await db.createNotebook('另一个博客');
-    await state.blog.saveOverride(
-        nb.id, const BlogOverride(enabled: true, repo: 'other/blog2'));
+    await state.blog.saveOverride(nb.id,
+        const BlogOverride(enabled: true, deployRepo: 'other/blog2'));
     now += 1000;
     final note = await db.createNote(nb.id, title: 't', content: 'body');
     final outcome = await state.publishBlogNote(note, meta('ov'));
     expect(outcome.ok, isTrue, reason: outcome.error);
-    expect(github.files['other/blog2']!['source/_posts/ov.md'], isNotNull);
-    expect(github.files['afret0/myblog'] ?? {}, isEmpty);
+    expect(github.files['other/blog2']!['2026/12/07/ov/index.html'], isNotNull);
+    expect(github.files['afret0/afret0.github.io'] ?? {}, isEmpty);
   });
 
-  test('initWorkflow 写入云端构建文件, 二次带 sha 更新', () async {
-    final error = await state.blog.initWorkflow();
-    expect(error, isNull);
-    final yaml = utf8.decode(github.files['afret0/myblog']![
-        '.github/workflows/onenote-blog.yml']!);
-    expect(yaml, contains('afret0/afret0.github.io'));
-    expect(yaml, contains('hexo generate'));
-    github.requests.clear();
-    final again = await state.blog.initWorkflow();
-    expect(again, isNull);
-    final put = github.requests
-        .firstWhere((r) => r.startsWith('PUT'));
-    expect(put, contains('.github/workflows/onenote-blog.yml'));
+  test('关于页发布到 about 不进首页, 同站点第二篇拒绝', () async {
+    final nb = await db.createNotebook('博客本');
+    now += 1000;
+    final about = await db.createNote(nb.id, title: '关于我', content: '自我介绍');
+    final outcome = await state.publishBlogNote(
+        about, meta('about', title: '关于我', page: 'about'));
+    expect(outcome.ok, isTrue, reason: outcome.error);
+    expect(outcome.path, 'about/index.html');
+    expect(outcome.permalink, 'https://blog.afreto.top/about/');
+    expect(utf8.decode(siteFiles()['about/index.html']!), contains('自我介绍'));
+    expect(utf8.decode(siteFiles()['index.html']!), isNot(contains('关于我')));
+    expect(state.blogRecords[about.id]?.page, 'about');
+
+    now += 1000;
+    final second = await db.createNote(nb.id, title: '另一个关于', content: 'x');
+    final blocked = await state.publishBlogNote(
+        second, meta('about2', title: '另一个关于', page: 'about'));
+    expect(blocked.ok, isFalse);
+    expect(blocked.error, contains('关于页'));
   });
 
-  test('发布成功后自动镜像到服务器', () async {
+  test('发布成功后自动镜像到服务器, 本地字节免下载', () async {
     await state.blog.saveGlobalConfig(const BlogConfig(
-      repo: 'afret0/myblog',
+      deployRepo: 'afret0/afret0.github.io',
       token: 'tok',
       siteUrl: 'https://blog.afreto.top',
       sftpHost: 'h',
@@ -358,18 +313,12 @@ void main() {
       sftpPass: 'p',
       sftpDir: '/var/www',
     ));
-    github.files['afret0/afret0.github.io'] = {
-      'index.html': utf8Bytes('<html>home</html>'),
-    };
-    github.runs = [
-      {'id': 1, 'status': 'completed', 'conclusion': 'success'},
-    ];
     final nb = await db.createNotebook('博客本');
     now += 1000;
     final note = await db.createNote(nb.id, title: 't', content: 'body');
     final outcome = await state.publishBlogNote(note, meta('auto'));
     expect(outcome.ok, isTrue, reason: outcome.error);
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (DateTime.now().isBefore(deadline)) {
       if (session.puts.containsKey('index.html') && !state.blog.mirroring) {
         break;
@@ -377,10 +326,41 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(state.blog.mirroring, isFalse);
-    expect(utf8.decode(session.puts['index.html']!), '<html>home</html>');
+    expect(session.puts['index.html'], siteFiles()['index.html']);
+    expect(
+        github.requests.where((r) =>
+            r.startsWith('GET') && r.contains('git/blobs')),
+        isEmpty);
     final stateRaw = await db.getSetting(
         '${AppDb.blogMirrorStatePrefix}h:22|/var/www|afret0/afret0.github.io|master');
-    expect(BlogMirrorState.decode(stateRaw)?.headSha, 'site-1');
+    expect(BlogMirrorState.decode(stateRaw)?.headSha,
+        github.heads['afret0/afret0.github.io']!['master']);
+  });
+
+  test('重建全站清理远端漂移文件, 保留 CNAME 等', () async {
+    github.seed('afret0/afret0.github.io', {
+      'CNAME': utf8Bytes('blog.afreto.top'),
+      'LICENSE': utf8Bytes('MIT'),
+      'stray.html': utf8Bytes('old'),
+      'xml/feed.xml': utf8Bytes('<feed/>'),
+    });
+    final nb = await db.createNotebook('博客本');
+    now += 1000;
+    final note = await db.createNote(nb.id, title: 't', content: 'body');
+    final first = await state.publishBlogNote(note, meta('keep'));
+    expect(first.ok, isTrue, reason: first.error);
+    expect(siteFiles().containsKey('stray.html'), isFalse);
+    expect(siteFiles()['CNAME'], utf8Bytes('blog.afreto.top'));
+    expect(siteFiles()['xml/feed.xml'], isNotNull);
+
+    github.drift('afret0/afret0.github.io', 'stray2.html', utf8Bytes('x'));
+    final rebuilt = await state.blog.rebuildNow();
+    expect(rebuilt.ok, isTrue, reason: rebuilt.error);
+    expect(rebuilt.commitSha, isNotNull);
+    expect(siteFiles().containsKey('stray2.html'), isFalse);
+    final again = await state.blog.rebuildNow();
+    expect(again.ok, isTrue);
+    expect(again.commitSha, isNull);
   });
 
   test('setNotebookType 同值不 bump, 上锁拦截', () async {

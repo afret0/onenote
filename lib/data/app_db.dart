@@ -200,11 +200,7 @@ class AppDb extends _$AppDb {
   static const noteFormatRichtext = 'richtext';
   static const notebookTypeNormal = 'normal';
   static const notebookTypeBlog = 'blog';
-  static const blogRepoKey = 'blogRepo';
-  static const blogBranchKey = 'blogBranch';
   static const blogTokenKey = 'blogToken';
-  static const blogPostsDirKey = 'blogPostsDir';
-  static const blogImgDirKey = 'blogImgDir';
   static const blogSiteUrlKey = 'blogSiteUrl';
   static const blogDeployRepoKey = 'blogDeployRepo';
   static const blogDeployBranchKey = 'blogDeployBranch';

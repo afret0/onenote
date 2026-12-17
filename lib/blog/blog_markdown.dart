@@ -3,25 +3,24 @@ import 'dart:typed_data';
 import 'package:mime/mime.dart';
 
 import '../data/attachment_store.dart';
-import 'blog_config.dart';
 
-class BlogImageExport {
-  BlogImageExport({
-    required this.sha,
-    required this.repoPath,
-    required this.sitePath,
-  });
+class BlogAssetRef {
+  BlogAssetRef({required this.sha, required this.ext, required this.sitePath});
 
   final String sha;
-  final String repoPath;
+  final String ext;
   final String sitePath;
+
+  String get repoPath => sitePath.startsWith('/')
+      ? sitePath.substring(1)
+      : sitePath;
 }
 
-class BlogExportResult {
-  BlogExportResult({required this.markdown, required this.assets});
+class BlogRewriteResult {
+  BlogRewriteResult({required this.markdown, required this.assets});
 
   final String markdown;
-  final List<BlogImageExport> assets;
+  final Map<String, BlogAssetRef> assets;
 }
 
 String blogAssetExtension(String? name, Uint8List bytes) {
@@ -33,9 +32,6 @@ String blogAssetExtension(String? name, Uint8List bytes) {
   final ext = mime == null ? null : extensionFromMime(mime);
   return ext == null ? '.bin' : '.$ext';
 }
-
-String _yamlQuote(String value) =>
-    '"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', ' ')}"';
 
 String _htmlAttr(String value) => value
     .replaceAll('&', '&amp;')
@@ -89,15 +85,16 @@ String _rewriteLine(String line, String Function(Match) replace) {
   return buffer.toString();
 }
 
-BlogExportResult blogExportMarkdown({
+String blogImgSitePath(String sha, String ext) => '/img/$sha$ext';
+
+BlogRewriteResult blogRewriteAssetRefs({
   required String content,
-  required BlogPostMeta meta,
-  required BlogConfig config,
   required Map<String, double> assetWidths,
   required String? Function(String sha) nameOf,
   required Uint8List? Function(String sha) bytesOf,
+  String Function(String sha, String ext) imgPathOf = blogImgSitePath,
 }) {
-  final assets = <String, BlogImageExport>{};
+  final assets = <String, BlogAssetRef>{};
   final lines = content.split('\n');
   String? fenceChar;
   var fenceLen = 0;
@@ -125,12 +122,8 @@ BlogExportResult blogExportMarkdown({
       final alt = match.group(2) ?? '';
       final sha = match.group(3)!;
       final ext = blogAssetExtension(nameOf(sha), bytesOf(sha) ?? Uint8List(0));
-      final sitePath = config.imgSitePath(sha, ext);
-      assets[sha] = BlogImageExport(
-        sha: sha,
-        repoPath: '${config.effectiveImgDir}/$sha$ext',
-        sitePath: sitePath,
-      );
+      final sitePath = imgPathOf(sha, ext);
+      assets[sha] = BlogAssetRef(sha: sha, ext: ext, sitePath: sitePath);
       final width = assetWidths[sha];
       if (isImage && width != null && width >= 1) {
         return '<img src="$sitePath" alt="${_htmlAttr(alt)}" '
@@ -139,27 +132,5 @@ BlogExportResult blogExportMarkdown({
       return '${match.group(1)}[$alt]($sitePath)';
     }));
   }
-
-  final front = StringBuffer('---\n')
-    ..writeln('title: ${_yamlQuote(meta.title)}')
-    ..writeln('date: ${blogFormatDate(meta.dateMs)}')
-    ..writeln('published: true');
-  if (meta.tags.isNotEmpty) {
-    front.writeln('tags:');
-    for (final tag in meta.tags) {
-      front.writeln('  - ${_yamlQuote(tag)}');
-    }
-  }
-  for (final line in meta.extraFront) {
-    if (line.trim().isNotEmpty) {
-      front.writeln(line);
-    }
-  }
-  front.writeln('---');
-
-  final body = out.join('\n').trimRight();
-  return BlogExportResult(
-    markdown: '${front.toString()}\n$body\n',
-    assets: assets.values.toList(),
-  );
+  return BlogRewriteResult(markdown: out.join('\n'), assets: assets);
 }

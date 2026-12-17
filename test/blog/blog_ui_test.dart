@@ -6,10 +6,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:onenote/blog/blog_config.dart';
-import 'package:onenote/blog/blog_service.dart';
+import 'package:onenote/blog/site_model.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/state/app_state.dart';
 import 'package:onenote/ui/blog_settings_page.dart';
@@ -18,48 +16,11 @@ import 'package:onenote/ui/settings_page.dart';
 import 'package:onenote/ui/theme.dart';
 import 'package:onenote/ui/widgets.dart';
 
-void main() {
-  late List<String> requests;
-  late Map<String, Uint8List> remoteFiles;
+import 'fake_github.dart';
+import 'volantis_fixture.dart';
 
-  http.Client githubClient() => MockClient((request) async {
-        final segments = request.url.pathSegments;
-        final repo = '${segments[1]}/${segments[2]}';
-        final rest = segments.sublist(3);
-        requests.add('${request.method} $repo/${rest.join('/')}');
-        if (rest.first == 'contents') {
-          final path = '$repo/${rest.sublist(1).join('/')}';
-          if (request.method == 'GET') {
-            final bytes = remoteFiles[path];
-            if (bytes == null) {
-              return http.Response('{"message":"Not Found"}', 404);
-            }
-            return http.Response(
-                jsonEncode({
-                  'sha': gitBlobSha(bytes),
-                  'encoding': 'base64',
-                  'content': base64Encode(bytes),
-                }),
-                200);
-          }
-          if (request.method == 'PUT') {
-            final body = jsonDecode(request.body) as Map<String, dynamic>;
-            remoteFiles[path] =
-                Uint8List.fromList(base64Decode(body['content'] as String));
-            return http.Response(
-                jsonEncode({
-                  'commit': {'sha': 'commit-${requests.length}'}
-                }),
-                200);
-          }
-          if (request.method == 'DELETE') {
-            remoteFiles.remove(path);
-            return http.Response('{}', 200);
-          }
-        }
-        return http.Response(
-            'unexpected ${request.method} ${request.url.path}', 500);
-      });
+void main() {
+  late FakeGithub github;
 
   Future<(AppDb, AppState, Notebook, Note)> seed(WidgetTester tester,
       {bool configured = true}) async {
@@ -73,11 +34,10 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => dir.path,
     );
-    requests = [];
-    remoteFiles = {};
+    github = FakeGithub();
     var now = 1700000000000;
     final db = AppDb(NativeDatabase.memory(), clock: () => now);
-    final state = AppState(db, blogHttpClient: githubClient());
+    final state = AppState(db, blogHttpClient: github.client());
     addTearDown(() async {
       state.dispose();
       await db.close();
@@ -86,6 +46,7 @@ void main() {
     late Notebook normal;
     late Note post;
     await tester.runAsync(() async {
+      useVolantisFixture(await loadVolantisFixture());
       blog = await db.createNotebook('博客本');
       await db.setNotebookType(blog.id, AppDb.notebookTypeBlog);
       normal = await db.createNotebook('生活');
@@ -94,12 +55,14 @@ void main() {
       now += 1000;
       await db.createNote(normal.id, title: '杂记', content: '日常');
       if (configured) {
-        await db.setSetting(AppDb.blogRepoKey, 'afret0/myblog');
+        await db.setSetting(
+            AppDb.blogDeployRepoKey, 'afret0/afret0.github.io');
         await db.setSetting(AppDb.blogTokenKey, 'tok');
         await db.setSetting(AppDb.blogSiteUrlKey, 'https://blog.afreto.top');
       }
       await state.init();
     });
+    addTearDown(() => volantisAssetLoaderOverride = null);
     await tester.pumpWidget(MaterialApp(
       theme: buildInkTheme(Brightness.dark),
       home: HomePage(state: state),
@@ -183,8 +146,8 @@ void main() {
     expect(find.text('复制链接'), findsOneWidget);
     expect(state.blogRecords[post.id]?.filename, 'travel');
     expect(
-        utf8.decode(remoteFiles[
-            'afret0/myblog/source/_posts/travel.md']!),
+        utf8.decode(github.files['afret0/afret0.github.io']![
+            '${sitePostDir(post.createAt, 'travel')}/index.html']!),
         contains('旅行正文'));
     await flushSnackBar(tester);
 
@@ -214,13 +177,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('撤回博客文章'));
     await tester.pumpAndSettle();
-    expect(find.text('将从博客仓库删除「游记」并触发重建。\n'
+    expect(find.text('将从博客删除「游记」并重建站点。\n'
         '已上传的图片会保留，笔记本身不受影响。'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '撤回'));
     await tester.pumpAndSettle();
     expect(find.text('已撤回博客文章'), findsOneWidget);
     expect(state.blogRecords.containsKey(post.id), isFalse);
-    expect(remoteFiles.containsKey('afret0/myblog/source/_posts/travel.md'),
+    expect(
+        github.files['afret0/afret0.github.io']!
+            .containsKey('${sitePostDir(post.createAt, 'travel')}/index.html'),
         isFalse);
     await flushSnackBar(tester);
   });
@@ -232,7 +197,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('发布到博客'));
     await tester.pumpAndSettle();
-    expect(find.text('未配置博客仓库与令牌，先在设置 → 博客里填写'), findsOneWidget);
+    expect(find.text('未配置博客部署仓库与令牌，先在设置 → 博客里填写'), findsOneWidget);
     expect(find.byType(SettingsPage), findsOneWidget);
   });
 
@@ -255,7 +220,8 @@ void main() {
     });
     await tester.runAsync(() async {
       await db.createNotebook('工作');
-      await db.setSetting(AppDb.blogRepoKey, 'afret0/myblog');
+      await db.setSetting(
+          AppDb.blogDeployRepoKey, 'afret0/afret0.github.io');
       await state.init();
     });
     await tester.pumpWidget(MaterialApp(
@@ -267,9 +233,10 @@ void main() {
     await tester.tap(find.text('博客发布'));
     await tester.pumpAndSettle();
     expect(find.byType(BlogSettingsPage), findsOneWidget);
-    expect(find.text('源仓库（owner/repo）'), findsOneWidget);
+    expect(find.text('部署仓库（owner/repo）'), findsOneWidget);
     final repoField = tester.widget<TextField>(
-        find.widgetWithText(TextField, '源仓库（owner/repo）'));
-    expect(repoField.controller?.text, 'afret0/myblog');
+        find.widgetWithText(TextField, '部署仓库（owner/repo）'));
+    expect(repoField.controller?.text, 'afret0/afret0.github.io');
+    expect(find.text('重建全站'), findsOneWidget);
   });
 }

@@ -1,8 +1,8 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as digest;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 import '../data/app_db.dart';
@@ -11,8 +11,14 @@ import '../state/content_vault.dart';
 import 'blog_config.dart';
 import 'blog_markdown.dart';
 import 'blog_mirror.dart';
-import 'blog_workflow.dart';
 import 'github_store.dart';
+import 'site_model.dart';
+import 'site_publisher.dart';
+import 'site_renderer.dart';
+import 'volantis_assets.dart';
+import 'volantis_templates.dart';
+
+export 'github_store.dart' show gitBlobSha;
 
 class BlogPublishOutcome {
   BlogPublishOutcome({
@@ -32,9 +38,16 @@ class BlogPublishOutcome {
   final BlogConfig? config;
 }
 
-String gitBlobSha(Uint8List bytes) {
-  final header = utf8.encode('blob ${bytes.length}\u0000');
-  return digest.sha1.convert([...header, ...bytes]).toString();
+class _SiteContent {
+  _SiteContent({
+    required this.posts,
+    required this.assetFiles,
+    this.about,
+  });
+
+  final List<SitePost> posts;
+  final SitePost? about;
+  final Map<String, Uint8List> assetFiles;
 }
 
 class BlogService {
@@ -43,7 +56,6 @@ class BlogService {
     required this.vault,
     http.Client? httpClient,
     BlogSftpConnect? sftpConnect,
-    this.sleep,
     int Function()? clock,
   })  : _client = httpClient ?? http.Client(),
         _sftpConnect = sftpConnect ?? connectBlogSftp,
@@ -53,7 +65,6 @@ class BlogService {
   final ContentVault vault;
   final http.Client _client;
   final BlogSftpConnect _sftpConnect;
-  final Future<void> Function(Duration)? sleep;
   final int Function() _clock;
 
   static const sftpFingerprintPrefix = 'blogSftpFp:';
@@ -61,13 +72,16 @@ class BlogService {
   void Function()? onChanged;
 
   final Set<String> _publishing = {};
+  bool _siteBusy = false;
   bool _mirrorBusy = false;
+  bool rebuilding = false;
   bool mirroring = false;
   String mirrorStage = '';
   int mirrorDone = 0;
   int mirrorTotal = 0;
 
   bool isPublishing(String noteId) => _publishing.contains(noteId);
+  bool get siteWorking => _siteBusy;
 
   GithubStore _store(String repo, String token) =>
       GithubStore(repo: repo, token: token.trim(), client: _client);
@@ -86,7 +100,8 @@ class BlogService {
     for (final entry in config.toSettings().entries) {
       await db.setSetting(entry.key, entry.value);
     }
-    developer.log('done, 博客全局配置已保存, repo: ${config.effectiveRepo}');
+    developer.log(
+        'done, 博客全局配置已保存, deployRepo: ${config.effectiveDeployRepo}');
     onChanged?.call();
   }
 
@@ -122,6 +137,194 @@ class BlogService {
     return records;
   }
 
+  String? _configError(BlogConfig config) {
+    if (!config.publishConfigured) {
+      return '请先在设置 → 博客里配置部署仓库与访问令牌';
+    }
+    if (config.effectiveSiteUrl.isEmpty) {
+      return '请先在设置 → 博客里配置站点地址';
+    }
+    return null;
+  }
+
+  Future<_SiteContent> _buildContent(
+    BlogConfig config, {
+    Note? focusNote,
+    BlogPostMeta? focusMeta,
+    String? focusPlain,
+    String? dropNoteId,
+  }) async {
+    final records = await allRecords();
+    final widths = <String, double>{
+      for (final entry
+          in (await db.settingsWithPrefix(AppDb.assetWidthPrefix)).entries)
+        entry.key.substring(AppDb.assetWidthPrefix.length):
+            double.tryParse(entry.value) ?? 0,
+    };
+    final assetBytes = <String, Uint8List>{};
+    final assetFiles = <String, Uint8List>{};
+    final posts = <SitePost>[];
+    SitePost? about;
+    var aboutCount = 0;
+
+    Future<void> addPost({
+      required String noteId,
+      required Note note,
+      required String title,
+      required String filename,
+      required int dateMs,
+      required List<String> tags,
+      required List<String> extraFront,
+      required String page,
+      required String plain,
+    }) async {
+      final names = <String, String?>{};
+      for (final sha in renderedAttachmentRefTotals(plain).keys) {
+        if (!assetBytes.containsKey(sha)) {
+          final bytes = await vault.readAsset(noteId, sha);
+          if (bytes == null) {
+            throw BlogException('附件 $sha 本地缺失（《$title》），同步补齐后再发布');
+          }
+          assetBytes[sha] = bytes;
+        }
+        names[sha] = await vault.assetName(noteId, sha);
+      }
+      final rewrite = blogRewriteAssetRefs(
+        content: plain,
+        assetWidths: widths,
+        nameOf: (sha) => names[sha],
+        bytesOf: (sha) => assetBytes[sha],
+      );
+      for (final ref in rewrite.assets.values) {
+        assetFiles[ref.sitePath.substring(1)] = assetBytes[ref.sha]!;
+      }
+      final post = SitePost(
+        noteId: noteId,
+        title: title,
+        slug: filename,
+        dateMs: dateMs,
+        updatedMs: note.updateAt,
+        tags: tags,
+        extras: SiteFrontExtras.parse(extraFront),
+        markdown: rewrite.markdown,
+        isAbout: page == 'about',
+      );
+      if (post.isAbout) {
+        aboutCount++;
+        about = post;
+      } else {
+        posts.add(post);
+      }
+    }
+
+    for (final entry in records.entries) {
+      final noteId = entry.key;
+      if (noteId == dropNoteId) {
+        continue;
+      }
+      final record = entry.value;
+      if (focusNote != null && noteId == focusNote.id) {
+        continue;
+      }
+      final note = await db.findNote(noteId);
+      if (note == null) {
+        await db.deleteSetting('${AppDb.blogPubPrefix}$noteId');
+        developer.log('skip, 发布记录对应笔记已删除, 清理记录, noteId: $noteId');
+        continue;
+      }
+      final resolved = await configFor(note.notebookId);
+      if (resolved.effectiveDeployRepo != config.effectiveDeployRepo ||
+          resolved.effectiveSiteUrl != config.effectiveSiteUrl) {
+        continue;
+      }
+      final plain = await vault.plainOfAsync(note.content);
+      if (plain == null) {
+        throw BlogException('《${record.title}》正文已加密且本机无密钥，解锁后再发布');
+      }
+      await addPost(
+        noteId: noteId,
+        note: note,
+        title: record.title,
+        filename: record.filename,
+        dateMs: record.dateMs,
+        tags: record.tags,
+        extraFront: record.extraFront,
+        page: record.page,
+        plain: plain,
+      );
+    }
+
+    if (focusNote != null && focusMeta != null && focusPlain != null) {
+      await addPost(
+        noteId: focusNote.id,
+        note: focusNote,
+        title: focusMeta.title,
+        filename: focusMeta.filename,
+        dateMs: focusMeta.dateMs,
+        tags: focusMeta.tags,
+        extraFront: focusMeta.extraFront,
+        page: focusMeta.page,
+        plain: focusPlain,
+      );
+    }
+
+    if (aboutCount > 1) {
+      throw BlogException('同一站点只能有一篇关于页，先撤回另一篇再发布');
+    }
+    return _SiteContent(posts: posts, about: about, assetFiles: assetFiles);
+  }
+
+  Future<({String? commitSha, Map<String, Uint8List> files})> _pushSite(
+    BlogConfig config,
+    _SiteContent content,
+    String message,
+  ) async {
+    final assets = await VolantisAssets.load();
+    final site = VolantisSite(
+      identity: const SiteIdentity(),
+      siteUrl: config.effectiveSiteUrl,
+      posts: content.posts,
+      about: content.about,
+      assets: assets,
+    );
+    final files = renderSite(site)..addAll(content.assetFiles);
+    final store = _store(config.effectiveDeployRepo, config.token);
+    final branch = config.effectiveDeployBranch;
+    final head = await store.headSha(branch);
+    final plan = await planSitePublish(store: store, head: head, files: files);
+    final commitSha = await commitSitePublish(
+      store: store,
+      branch: branch,
+      head: head,
+      plan: plan,
+      message: message,
+    );
+    developer.log(
+        'done, 站点已推送, repo: ${config.effectiveDeployRepo}, uploads: ${plan.uploads.length}, deletions: ${plan.deletions.length}, unchanged: ${plan.unchanged}, commit: $commitSha');
+    return (commitSha: commitSha, files: files);
+  }
+
+  void _maybeMirror(
+    BlogConfig config,
+    Map<String, Uint8List> files, {
+    String? notebookId,
+  }) {
+    if (kIsWeb || !config.mirrorEnabled || !config.sftpConfigured) {
+      return;
+    }
+    final blobs = <String, Uint8List>{
+      for (final entry in files.entries) gitBlobSha(entry.value): entry.value,
+    };
+    unawaited(mirrorNow(
+      notebookId: notebookId,
+      localBlob: (sha) => blobs[sha],
+    ).then((mirror) {
+      if (mirror.error != null) {
+        developer.log('skip, 发布后自动镜像未成功, err: ${mirror.error}');
+      }
+    }));
+  }
+
   Future<BlogPublishOutcome> publishNote({
     required Note note,
     required BlogPostMeta meta,
@@ -129,95 +332,54 @@ class BlogService {
     if (_publishing.contains(note.id)) {
       return BlogPublishOutcome(ok: false, error: '这篇笔记正在发布中');
     }
+    if (_siteBusy) {
+      return BlogPublishOutcome(ok: false, error: '已有发布或重建任务进行中');
+    }
     _publishing.add(note.id);
+    _siteBusy = true;
+    onChanged?.call();
     try {
       final config = await configFor(note.notebookId);
-      if (!config.publishConfigured) {
-        return BlogPublishOutcome(
-            ok: false, error: '请先在设置 → 博客里配置源仓库与访问令牌', config: config);
+      final configError = _configError(config);
+      if (configError != null) {
+        return BlogPublishOutcome(ok: false, error: configError, config: config);
       }
       final plain = await vault.plainOfAsync(note.content);
       if (plain == null) {
         return BlogPublishOutcome(
             ok: false, error: '正文已加密，输入密码解锁后才能发布', config: config);
       }
-      final previous = await recordOf(note.id);
-      final widths = <String, double>{
-        for (final entry
-            in (await db.settingsWithPrefix(AppDb.assetWidthPrefix)).entries)
-          entry.key.substring(AppDb.assetWidthPrefix.length):
-              double.tryParse(entry.value) ?? 0,
-      };
-      final assetBytes = <String, Uint8List>{};
-      final assetNames = <String, String?>{};
-      for (final sha in renderedAttachmentRefTotals(plain).keys) {
-        final bytes = await vault.readAsset(note.id, sha);
-        if (bytes == null) {
-          return BlogPublishOutcome(
-              ok: false,
-              error: '附件 $sha 本地缺失（可能在别的设备上），同步补齐后再发布',
-              config: config);
-        }
-        assetBytes[sha] = bytes;
-        assetNames[sha] = await vault.assetName(note.id, sha);
-      }
-      final export = blogExportMarkdown(
-        content: plain,
-        meta: meta,
-        config: config,
-        assetWidths: widths,
-        nameOf: (sha) => assetNames[sha],
-        bytesOf: (sha) => assetBytes[sha],
+      final content = await _buildContent(
+        config,
+        focusNote: note,
+        focusMeta: meta,
+        focusPlain: plain,
       );
-      final store = _store(config.effectiveRepo, config.token);
-      final branch = config.effectiveBranch;
-      for (final asset in export.assets) {
-        final bytes = assetBytes[asset.sha]!;
-        final existing = await store.getFile(asset.repoPath, branch);
-        if (existing != null && existing.sha == gitBlobSha(bytes)) {
-          continue;
-        }
-        await store.putFile(asset.repoPath, bytes,
-            'onenote: asset ${asset.sha.substring(0, 8)}', branch,
-            sha: existing?.sha);
-      }
-      final postPath = '${config.effectivePostsDir}/${meta.filename}.md';
-      final postBytes = Uint8List.fromList(utf8.encode(export.markdown));
-      final existingPost = await store.getFile(postPath, branch);
-      String? commitSha;
-      if (existingPost == null || existingPost.sha != gitBlobSha(postBytes)) {
-        commitSha = await store.putFile(
-            postPath, postBytes, 'onenote: publish ${meta.title}', branch,
-            sha: existingPost?.sha);
-      }
-      if (previous != null &&
-          previous.path.isNotEmpty &&
-          previous.path != postPath) {
-        final old = await store.getFile(previous.path, branch);
-        if (old != null) {
-          await store.deleteFile(
-              previous.path, old.sha, 'onenote: rename ${meta.title}', branch);
-        }
-      }
+      final pushed =
+          await _pushSite(config, content, 'onenote: publish ${meta.title}');
+      final indexPath = meta.page == 'about'
+          ? 'about/index.html'
+          : '${sitePostDir(meta.dateMs, meta.filename)}/index.html';
       final record = BlogPublishRecord(
-        path: postPath,
+        path: indexPath,
         filename: meta.filename,
         title: meta.title,
         dateMs: meta.dateMs,
         tags: meta.tags,
         publishedAt: _clock(),
         extraFront: meta.extraFront,
+        page: meta.page,
       );
       await db.setSetting(
           '${AppDb.blogPubPrefix}${note.id}', record.encode());
       developer.log(
-          'done, 博客发布完成, noteId: ${note.id}, path: $postPath, assets: ${export.assets.length}, commit: $commitSha');
-      onChanged?.call();
+          'done, 博客发布完成, noteId: ${note.id}, path: ${record.path}, commit: ${pushed.commitSha}');
+      _maybeMirror(config, pushed.files, notebookId: note.notebookId);
       return BlogPublishOutcome(
         ok: true,
         permalink: record.permalink(config.effectiveSiteUrl),
-        commitSha: commitSha,
-        path: postPath,
+        commitSha: pushed.commitSha,
+        path: record.path,
         config: config,
       );
     } on BlogException catch (err) {
@@ -228,42 +390,82 @@ class BlogService {
       return BlogPublishOutcome(ok: false, error: '发布失败：$err');
     } finally {
       _publishing.remove(note.id);
+      _siteBusy = false;
       onChanged?.call();
     }
   }
 
   Future<String?> unpublishNote(String noteId) async {
     final record = await recordOf(noteId);
-    if (record == null || record.path.isEmpty) {
-      await db.deleteSetting('${AppDb.blogPubPrefix}$noteId');
+    if (record == null) {
       return null;
     }
-    final note = await db.findNote(noteId);
-    final config = await configFor(note?.notebookId);
-    if (!config.publishConfigured) {
-      return '请先在设置 → 博客里配置源仓库与访问令牌';
+    if (_siteBusy) {
+      return '已有发布或重建任务进行中';
     }
+    _siteBusy = true;
+    onChanged?.call();
     try {
-      final store = _store(config.effectiveRepo, config.token);
-      final file = await store.getFile(record.path, config.effectiveBranch);
-      if (file != null) {
-        await store.deleteFile(record.path, file.sha,
-            'onenote: unpublish ${record.title}', config.effectiveBranch);
+      final note = await db.findNote(noteId);
+      final config = await configFor(note?.notebookId);
+      final configError = _configError(config);
+      if (configError != null) {
+        return configError;
       }
+      final content = await _buildContent(config, dropNoteId: noteId);
+      final pushed = await _pushSite(
+          config, content, 'onenote: unpublish ${record.title}');
       await db.deleteSetting('${AppDb.blogPubPrefix}$noteId');
       developer.log('done, 博客已撤回, noteId: $noteId, path: ${record.path}');
-      onChanged?.call();
+      _maybeMirror(config, pushed.files, notebookId: note?.notebookId);
       return null;
     } on BlogException catch (err) {
       return err.message;
     } catch (err) {
       return '撤回失败：$err';
+    } finally {
+      _siteBusy = false;
+      onChanged?.call();
+    }
+  }
+
+  Future<BlogPublishOutcome> rebuildNow({String? notebookId}) async {
+    if (_siteBusy) {
+      return BlogPublishOutcome(ok: false, error: '已有发布或重建任务进行中');
+    }
+    _siteBusy = true;
+    rebuilding = true;
+    onChanged?.call();
+    try {
+      final config = await configFor(notebookId);
+      final configError = _configError(config);
+      if (configError != null) {
+        return BlogPublishOutcome(ok: false, error: configError, config: config);
+      }
+      final content = await _buildContent(config);
+      final pushed = await _pushSite(config, content, 'onenote: rebuild site');
+      _maybeMirror(config, pushed.files, notebookId: notebookId);
+      return BlogPublishOutcome(
+        ok: true,
+        commitSha: pushed.commitSha,
+        config: config,
+      );
+    } on BlogException catch (err) {
+      developer.log('fail, 重建站点失败, err: $err');
+      return BlogPublishOutcome(ok: false, error: err.message);
+    } catch (err) {
+      developer.log('fail, 重建站点失败, err: $err');
+      return BlogPublishOutcome(ok: false, error: '重建失败：$err');
+    } finally {
+      _siteBusy = false;
+      rebuilding = false;
+      onChanged?.call();
     }
   }
 
   Future<BlogMirrorOutcome> mirrorNow({
     String? notebookId,
-    String? waitForSourceSha,
+    Uint8List? Function(String sha)? localBlob,
     void Function(String stage, int done, int total)? onProgress,
   }) async {
     final config = await configFor(notebookId);
@@ -286,15 +488,12 @@ class BlogService {
     try {
       final outcome = await runBlogMirror(
         config: config,
-        siteStore:
-            _store(config.effectiveDeployRepo, config.token),
-        sourceStore: _store(config.effectiveRepo, config.token),
-        waitForSourceSha: waitForSourceSha,
+        siteStore: _store(config.effectiveDeployRepo, config.token),
+        localBlob: localBlob,
         connect: _sftpConnect,
         lastState: BlogMirrorState.decode(await db.getSetting(stateKey)),
         knownFingerprint: await db.getSetting(fpKey),
         rememberFingerprint: (fp) => db.setSetting(fpKey, fp),
-        sleep: sleep,
         clock: _clock,
         onProgress: (stage, done, total) {
           mirrorStage = stage;
@@ -319,35 +518,6 @@ class BlogService {
       _mirrorBusy = false;
       mirroring = false;
       onChanged?.call();
-    }
-  }
-
-  Future<String?> initWorkflow({String? notebookId}) async {
-    final config = await configFor(notebookId);
-    if (!config.publishConfigured) {
-      return '请先填写并保存源仓库与访问令牌';
-    }
-    try {
-      final store = _store(config.effectiveRepo, config.token);
-      final branch = config.effectiveBranch;
-      final existing = await store.getFile(blogWorkflowPath, branch);
-      final yaml = blogWorkflowYaml(
-        branch: branch,
-        deployRepo: config.effectiveDeployRepo,
-        deployBranch: config.effectiveDeployBranch,
-      );
-      await store.putWorkflowFile(
-          blogWorkflowPath, yaml, 'onenote: init blog workflow', branch,
-          sha: existing?.sha);
-      developer.log(
-          'done, 云端构建 workflow 已写入, repo: ${config.effectiveRepo}, deployRepo: ${config.effectiveDeployRepo}');
-      return null;
-    } on BlogException catch (err) {
-      developer.log('fail, 写入云端构建 workflow 失败, err: $err');
-      return err.message;
-    } catch (err) {
-      developer.log('fail, 写入云端构建 workflow 失败, err: $err');
-      return '写入 workflow 失败：$err';
     }
   }
 

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.148+2
+version: 1.0.149+2
 
 environment:
   sdk: ^3.13.5
@@ -100,6 +100,18 @@ flutter:
   assets:
     - assets/images/logo.png
     - pubspec.yaml
+    - assets/blog/volantis/
+    - assets/blog/volantis/css/
+    - assets/blog/volantis/css/vendor/
+    - assets/blog/volantis/css/vendor/fontawesome/
+    - assets/blog/volantis/css/vendor/fontawesome/webfonts/
+    - assets/blog/volantis/js/
+    - assets/blog/volantis/js/search/
+    - assets/blog/volantis/js/vendor/
+    - assets/blog/volantis/fonts/
+    - assets/blog/volantis/img/
+    - assets/blog/volantis/img/twemoji/
+    - assets/blog/volantis/img/placeholder/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
