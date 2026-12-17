@@ -96,6 +96,7 @@ void main() {
     final m = SilentUpdateDownload(
       installSupported: installSupported,
       existingCheck: existingCheck ?? (n, s) async => null,
+      mirrorResolve: (version, a) async => null,
       deletePackage: (n) async => deleted?.add(n),
       downloader: (url, name,
           {required onProgress, required isCancelled}) {

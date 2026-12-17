@@ -42,6 +42,7 @@ void main() {
     final manager = SilentUpdateDownload(
       installSupported: true,
       existingCheck: (n, s) async => null,
+      mirrorResolve: (version, a) async => null,
       downloader: (url, name,
               {required onProgress, required isCancelled}) async =>
           '/tmp/fake.dmg',
@@ -71,6 +72,7 @@ void main() {
     final manager = SilentUpdateDownload(
       installSupported: true,
       existingCheck: (n, s) async => null,
+      mirrorResolve: (version, a) async => null,
       downloader: (url, name,
               {required onProgress, required isCancelled}) =>
           Completer<String>().future,
