@@ -173,6 +173,15 @@ class ScopeTile extends StatelessWidget {
   }
 }
 
+int noteBoundColor(String noteId) {
+  var hash = 0x811c9dc5;
+  for (final unit in noteId.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xFFFFFFFF;
+  }
+  return notebookPalette[hash % notebookPalette.length];
+}
+
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
@@ -180,7 +189,6 @@ class NoteCard extends StatelessWidget {
     required this.onTap,
     this.onContext,
     this.tintColor,
-    this.striped = true,
     this.highlight,
     this.selected = false,
     this.dense = false,
@@ -193,7 +201,6 @@ class NoteCard extends StatelessWidget {
   final VoidCallback onTap;
   final void Function(Offset globalPosition)? onContext;
   final Color? tintColor;
-  final bool striped;
   final String? highlight;
   final bool selected;
   final bool dense;
@@ -263,12 +270,21 @@ class NoteCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (striped && tintColor != null)
+                  if (tintColor != null)
                     Positioned(
-                      left: 0,
+                      left: 5,
                       top: 0,
                       bottom: 0,
-                      child: Container(width: 3, color: tintColor),
+                      child: Center(
+                        child: Container(
+                          width: 3,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            color: tintColor,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
                     ),
                 ],
               ),

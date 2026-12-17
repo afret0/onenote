@@ -1579,8 +1579,10 @@ class _HomePageState extends State<HomePage> {
                       note: note,
                       conflicted: state.sync.conflictIds.contains(note.id),
                       locked: state.isNoteLocked(note.id),
-                      tintColor: Color(state.notebookColor(note.notebookId)),
-                      striped: state.scope.kind != NoteScopeKind.notebook,
+                      tintColor: Color(state.scope.kind ==
+                              NoteScopeKind.notebook
+                          ? noteBoundColor(note.id)
+                          : state.notebookColor(note.notebookId)),
                       highlight: searching
                           ? _searchController.text.trim()
                           : null,

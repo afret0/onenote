@@ -82,10 +82,11 @@ void main() {
       state.dispose();
       await db.close();
     });
+    late final Note firstNote;
     await tester.runAsync(() async {
       final work = await db.createNotebook('工作');
       now += 1000;
-      await db.createNote(work.id, title: 'first', content: 'alpha');
+      firstNote = await db.createNote(work.id, title: 'first', content: 'alpha');
       await state.init();
     });
     await tester.pumpWidget(MaterialApp(
@@ -126,8 +127,7 @@ void main() {
     await tester.tap(find.widgetWithText(ScopeTile, '工作'));
     await tester.pumpAndSettle();
     final card = tester.widget<NoteCard>(find.byType(NoteCard));
-    expect(card.tintColor, const Color(0xFF16A34A));
-    expect(card.striped, isFalse);
+    expect(card.tintColor, Color(noteBoundColor(firstNote.id)));
     expect(
         find.byWidgetPredicate((w) =>
             w is ColoredBox &&
