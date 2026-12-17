@@ -72,6 +72,8 @@ class NoteView extends StatefulWidget {
 class NoteViewState extends State<NoteView> {
   Note? _note;
   bool _editing = false;
+  bool _saving = false;
+  int _saveSeq = 0;
   bool _titleEditing = false;
   String _titleOriginal = '';
   bool _dirty = false;
@@ -429,7 +431,7 @@ class NoteViewState extends State<NoteView> {
   }
 
   void _reloadIfIdle() {
-    if (_editing || _titleEditing || _dirty || _note == null) {
+    if (_editing || _titleEditing || _dirty || _saving || _note == null) {
       return;
     }
     _reloadNote();
@@ -831,14 +833,20 @@ class NoteViewState extends State<NoteView> {
     if (note == null || !_dirty) {
       return;
     }
+    final seq = ++_saveSeq;
     final title = _titleController.text;
     final content = _contentController.text;
+    _dirty = false;
+    _saving = true;
     final changed = await state.saveNote(note.id, title, content);
     if (!mounted) {
       return;
     }
     final fresh = await state.noteForView(note.id);
-    if (!mounted || fresh == null) {
+    if (seq == _saveSeq) {
+      _saving = false;
+    }
+    if (!mounted || fresh == null || seq != _saveSeq) {
       return;
     }
     final typedDuringSave = _dirty;
@@ -850,20 +858,30 @@ class NoteViewState extends State<NoteView> {
       if (typedDuringSave) {
         return;
       }
-      _dirty = false;
       if (_contentController.text != fresh.content) {
-        _contentController.text = fresh.content;
+        _backfillPreservingSelection(_contentController, fresh.content);
         developer.log(
             'hit, 保存后内容与编辑器不同已回填合并结果, noteId: ${fresh.id}');
       }
       if (_titleController.text != fresh.title) {
-        _titleController.text = fresh.title;
+        _backfillPreservingSelection(_titleController, fresh.title);
       }
     });
     if (!silent && !changed) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('内容没有变化')));
     }
+  }
+
+  void _backfillPreservingSelection(TextEditingController c, String text) {
+    final sel = c.selection;
+    final len = text.length;
+    final selection = sel.isValid
+        ? TextSelection(
+            baseOffset: sel.baseOffset.clamp(0, len),
+            extentOffset: sel.extentOffset.clamp(0, len))
+        : TextSelection.collapsed(offset: len);
+    c.value = TextEditingValue(text: text, selection: selection);
   }
 
   Future<void> _exitEdit() async {

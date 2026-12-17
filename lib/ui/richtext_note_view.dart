@@ -76,6 +76,8 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   final GlobalKey _editorKey = GlobalKey();
   late final TextEditingController _titleController;
   bool _dirty = false;
+  bool _saving = false;
+  int _saveSeq = 0;
   String _saveStatus = '';
   late final NoteAutosave _autosave =
       NoteAutosave(() => _save(silent: true));
@@ -280,7 +282,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   }
 
   void _reloadIfIdle() {
-    if (_dirty || _note == null || !mounted) {
+    if (_dirty || _saving || _note == null || !mounted) {
       return;
     }
     unawaited(_reloadNote());
@@ -310,14 +312,46 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
       return;
     }
     _titleController.text = fresh.title;
-    _attachDocument(noKey ? '' : fresh.content);
+    _reattachPreservingPresence(noKey ? '' : fresh.content);
     setState(() {
       _note = fresh;
       _contentNoKey = noKey;
       _dirty = false;
     });
+  }
+
+  void _reattachPreservingPresence(String content) {
+    final focused = _editorFocus.hasFocus;
+    final selection = _editorState?.selection;
+    _attachDocument(content);
     _rebuildToc();
     _rebuildMatches();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final editorState = _editorState;
+      final document = _document;
+      if (editorState != null && document != null && selection != null) {
+        final start = _clampPosition(document, selection.start);
+        final end = _clampPosition(document, selection.end);
+        if (start != null && end != null) {
+          editorState.selection = Selection(start: start, end: end);
+        }
+      }
+      if (focused) {
+        _editorFocus.requestFocus();
+      }
+    });
+  }
+
+  Position? _clampPosition(Document document, Position p) {
+    final node = document.nodeAtPath(p.path);
+    if (node == null) {
+      return null;
+    }
+    final len = node.delta?.length ?? 0;
+    return Position(path: p.path, offset: p.offset.clamp(0, len));
   }
 
   Future<void> _save({bool silent = false}) async {
@@ -327,14 +361,20 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     if (note == null || document == null || !_dirty) {
       return;
     }
+    final seq = ++_saveSeq;
     final title = _titleController.text;
     final content = richtextEncode(document);
+    _dirty = false;
+    _saving = true;
     final changed = await state.saveNote(note.id, title, content);
     if (!mounted) {
       return;
     }
     final fresh = await state.noteForView(note.id);
-    if (!mounted || fresh == null) {
+    if (seq == _saveSeq) {
+      _saving = false;
+    }
+    if (!mounted || fresh == null || seq != _saveSeq) {
       return;
     }
     final typedDuringSave = _dirty;
@@ -345,11 +385,8 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     if (typedDuringSave) {
       return;
     }
-    _dirty = false;
     if (fresh.content != content) {
-      _attachDocument(fresh.content);
-      _rebuildToc();
-      _rebuildMatches();
+      _reattachPreservingPresence(fresh.content);
       developer.log('hit, 富文本保存后回填合并结果, noteId: ${fresh.id}');
     }
     if (!silent && !changed) {

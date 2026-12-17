@@ -1131,25 +1131,23 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _syncOverlay(Widget child) {
-    if (!state.sync.syncing) {
-      return child;
-    }
     return Stack(
       fit: StackFit.expand,
       children: [
         child,
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            child: LinearProgressIndicator(
-              minHeight: 3,
-              color: inkOf(context).accent,
-              backgroundColor: inkOf(context).accentSoft,
+        if (state.sync.syncing)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: LinearProgressIndicator(
+                minHeight: 3,
+                color: inkOf(context).accent,
+                backgroundColor: inkOf(context).accentSoft,
+              ),
             ),
           ),
-        ),
       ],
     );
   }
