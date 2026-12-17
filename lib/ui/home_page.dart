@@ -245,6 +245,11 @@ class _HomePageState extends State<HomePage> {
             value: 'type',
             enabled: !locked,
             child: const Text('修改笔记本类型')),
+        if (state.isBlogNotebook(notebook.id))
+          PopupMenuItem(
+              value: 'publishSite',
+              enabled: !locked && !state.blog.siteWorking,
+              child: const Text('发布博客')),
         const PopupMenuDivider(),
         PopupMenuItem(
             value: 'password',
@@ -279,6 +284,8 @@ class _HomePageState extends State<HomePage> {
       await _customizeNotebookColor(notebook);
     } else if (value == 'type') {
       await _changeNotebookType(notebook);
+    } else if (value == 'publishSite') {
+      await _publishSiteFromNotebook(notebook);
     } else if (value == 'password') {
       await setNotebookPasswordFlow(context, state, notebook.id);
     } else if (value == 'removePassword') {
@@ -286,6 +293,60 @@ class _HomePageState extends State<HomePage> {
     } else if (value == 'delete') {
       await _deleteNotebook(notebook);
     }
+  }
+
+  Future<void> _publishSiteFromNotebook(Notebook notebook) async {
+    final config = await state.blog.configFor(notebook.id);
+    if (!mounted) {
+      return;
+    }
+    if (!config.publishConfigured) {
+      _snack('未配置博客部署仓库与令牌，先在设置 → 博客里填写');
+      await _openSettings();
+      return;
+    }
+    if (state.blog.siteWorking) {
+      _snack('已有发布或重建任务进行中');
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final progressRoute = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.5)),
+              const SizedBox(width: 16),
+              const Text('正在发布博客全站…'),
+            ],
+          ),
+        ),
+      ),
+    );
+    navigator.push(progressRoute);
+    final BlogPublishOutcome outcome;
+    try {
+      outcome = await state.blog.rebuildNow(notebookId: notebook.id);
+    } finally {
+      if (progressRoute.isActive) {
+        navigator.removeRoute(progressRoute);
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    _snack(outcome.ok
+        ? (outcome.commitSha == null
+            ? '站点已是最新，无需推送'
+            : '全站已重建并推送到部署仓库')
+        : outcome.error ?? '发布失败');
   }
 
   Future<void> _customizeNotebookColor(Notebook notebook) async {

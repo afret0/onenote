@@ -112,6 +112,39 @@ void main() {
     expect(find.text('版本历史'), findsOneWidget);
   });
 
+  testWidgets('普通笔记本右键没有发布博客项', (tester) async {
+    await seed(tester);
+    await tester.tap(find.widgetWithText(ScopeTile, '生活'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.text('发布博客'), findsNothing);
+    expect(find.text('修改笔记本类型'), findsOneWidget);
+  });
+
+  testWidgets('博客本右键发布全站推送并提示', (tester) async {
+    final (_, state, _, _) = await seed(tester);
+    await tester.tap(find.widgetWithText(ScopeTile, '博客本'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发布博客'));
+    await tester.pumpAndSettle();
+    expect(find.text('全站已重建并推送到部署仓库'), findsOneWidget);
+    expect(state.blog.rebuilding, isFalse);
+    expect(github.files['afret0/afret0.github.io']!.keys, contains('index.html'));
+    await flushSnackBar(tester);
+  });
+
+  testWidgets('未配置时右键发布博客引导去设置页', (tester) async {
+    await seed(tester, configured: false);
+    await tester.tap(find.widgetWithText(ScopeTile, '博客本'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发布博客'));
+    await tester.pumpAndSettle();
+    expect(find.text('未配置博客部署仓库与令牌，先在设置 → 博客里填写'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
   testWidgets('发布弹窗校验文件名并走完整发布流', (tester) async {
     final (_, state, _, post) = await seed(tester);
     await tester.tap(find.widgetWithText(NoteCard, '游记'),
