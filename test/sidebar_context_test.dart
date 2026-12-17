@@ -82,11 +82,10 @@ void main() {
       state.dispose();
       await db.close();
     });
-    late final Note firstNote;
     await tester.runAsync(() async {
       final work = await db.createNotebook('工作');
       now += 1000;
-      firstNote = await db.createNote(work.id, title: 'first', content: 'alpha');
+      await db.createNote(work.id, title: 'first', content: 'alpha');
       await state.init();
     });
     await tester.pumpWidget(MaterialApp(
@@ -117,17 +116,17 @@ void main() {
     final dot = find.descendant(
       of: find.widgetWithText(ScopeTile, '工作'),
       matching: find.byWidgetPredicate((w) =>
-          w is Container &&
-          w.decoration is BoxDecoration &&
-          (w.decoration as BoxDecoration).color == const Color(0xFF16A34A) &&
-          (w.decoration as BoxDecoration).shape == BoxShape.circle),
+          w is NotebookColorBar &&
+          w.color == const Color(0xFF16A34A) &&
+          !w.emphasized),
     );
     expect(dot, findsOneWidget);
 
     await tester.tap(find.widgetWithText(ScopeTile, '工作'));
     await tester.pumpAndSettle();
     final card = tester.widget<NoteCard>(find.byType(NoteCard));
-    expect(card.tintColor, Color(noteBoundColor(firstNote.id)));
+    expect(card.tintColor, const Color(0xFF16A34A));
+    expect(card.striped, isFalse);
     expect(
         find.byWidgetPredicate((w) =>
             w is ColoredBox &&
@@ -138,13 +137,23 @@ void main() {
         findsNothing);
     final bar = find.descendant(
       of: find.widgetWithText(ScopeTile, '工作'),
-      matching: find.byWidgetPredicate((w) =>
-          w is Container &&
-          w.constraints?.maxWidth == 3 &&
-          w.decoration is BoxDecoration &&
-          (w.decoration as BoxDecoration).color == const Color(0xFF16A34A)),
+      matching: find.byWidgetPredicate(
+          (w) => w is NotebookColorBar && w.emphasized),
     );
     expect(bar, findsOneWidget);
+    expect(tester.widget<NotebookColorBar>(bar).color,
+        const Color(0xFF16A34A));
+    expect(
+        find.descendant(
+          of: find.widgetWithText(ScopeTile, '工作'),
+          matching: find.byWidgetPredicate((w) =>
+              w is Container &&
+              w.constraints?.maxHeight == 20 &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).color ==
+                  const Color(0xFF16A34A)),
+        ),
+        findsNothing);
   });
 
   testWidgets('bottom new-note button is icon-only with click cursor',

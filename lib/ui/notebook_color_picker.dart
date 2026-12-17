@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/app_db.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 Future<int?> pickNotebookColor(BuildContext context, {required int initial}) =>
     showDialog<int>(
@@ -125,20 +126,12 @@ class _NotebookColorPickerState extends State<_NotebookColorPicker> {
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          width: 3,
-                          height: 20,
-                          margin: const EdgeInsets.only(right: 9),
-                          decoration: BoxDecoration(
-                            color: _color,
-                            borderRadius: BorderRadius.circular(2),
+                        SizedBox(
+                          width: 18,
+                          child: Center(
+                            child: NotebookColorBar(
+                                color: _color, emphasized: true),
                           ),
-                        ),
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(
-                              color: _color, shape: BoxShape.circle),
                         ),
                         const SizedBox(width: 10),
                         Text(

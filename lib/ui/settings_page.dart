@@ -1007,11 +1007,11 @@ class _SettingsPageState extends State<SettingsPage> {
       secondary: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
+          SizedBox(
             width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-                color: Color(notebook.color), shape: BoxShape.circle),
+            child: Center(
+              child: NotebookColorBar(color: Color(notebook.color)),
+            ),
           ),
           const SizedBox(width: spaceXs),
           Semantics(

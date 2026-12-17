@@ -235,12 +235,9 @@ class _MoveNoteDialogState extends State<_MoveNoteDialog> {
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                 child: Row(
                   children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      margin: const EdgeInsets.symmetric(horizontal: 4),
-                      decoration:
-                          BoxDecoration(color: dot, shape: BoxShape.circle),
+                    SizedBox(
+                      width: 18,
+                      child: Center(child: NotebookColorBar(color: dot)),
                     ),
                     const SizedBox(width: 10),
                     Expanded(

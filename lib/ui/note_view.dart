@@ -2434,12 +2434,13 @@ class NoteViewState extends State<NoteView> {
   Widget _metaRow(Note note, [Widget? trailing]) {
     return Row(
       children: [
-        Container(
+        SizedBox(
           width: 8,
-          height: 8,
-          decoration: BoxDecoration(
-              color: Color(state.notebookColor(note.notebookId)),
-              shape: BoxShape.circle),
+          child: Center(
+            child: NotebookColorBar(
+                color: Color(state.notebookColor(note.notebookId)),
+                height: 12),
+          ),
         ),
         const SizedBox(width: 6),
         Text(state.notebookName(note.notebookId),

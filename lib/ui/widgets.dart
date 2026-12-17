@@ -56,6 +56,35 @@ class BrandMark extends StatelessWidget {
   }
 }
 
+class NotebookColorBar extends StatelessWidget {
+  const NotebookColorBar({
+    super.key,
+    required this.color,
+    this.height = 14,
+    this.emphasized = false,
+  });
+
+  final Color color;
+  final double height;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final c = emphasized
+        ? Color.lerp(color, dark ? Colors.white : Colors.black, 0.3)!
+        : color;
+    return Container(
+      width: 3,
+      height: height,
+      decoration: BoxDecoration(
+        color: c,
+        borderRadius: BorderRadius.circular(1.5),
+      ),
+    );
+  }
+}
+
 class ScopeTile extends StatelessWidget {
   const ScopeTile({
     super.key,
@@ -105,36 +134,16 @@ class ScopeTile extends StatelessWidget {
             onSecondaryTapUp: onContext == null
                 ? null
                 : (details) => onContext!(details.globalPosition),
-            child: Stack(
-              children: [
-                if (dotColor != null && selected)
-                  Positioned(
-                    left: 4,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: Container(
-                        width: 3,
-                        height: 20,
-                        decoration: BoxDecoration(
-                          color: dotColor,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                  ),
-                Padding(
+            child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               child: Row(
                 children: [
                   if (dotColor != null)
-                    Container(
-                      width: 10,
-                      height: 10,
-                      margin: const EdgeInsets.symmetric(horizontal: 4),
-                      decoration: BoxDecoration(
-                        color: dotColor,
-                        shape: BoxShape.circle,
+                    SizedBox(
+                      width: 18,
+                      child: Center(
+                        child: NotebookColorBar(
+                            color: dotColor!, emphasized: selected),
                       ),
                     )
                   else
@@ -163,75 +172,12 @@ class ScopeTile extends StatelessWidget {
                   ],
                 ],
               ),
-                ),
-              ],
             ),
           ),
         ),
       ),
     );
   }
-}
-
-int _boundPaletteIndex(String noteId) {
-  var hash = 0x811c9dc5;
-  for (final unit in noteId.codeUnits) {
-    hash ^= unit;
-    hash = (hash * 0x01000193) & 0xFFFFFFFF;
-  }
-  return hash % notebookPalette.length;
-}
-
-int noteBoundColor(String noteId) =>
-    notebookPalette[_boundPaletteIndex(noteId)];
-
-const noteAccentCloseDistance = 60.0;
-const noteBracketMute = 0.35;
-
-final List<List<double>> _paletteDistance = () {
-  final hsl = notebookPalette
-      .map((v) => HSLColor.fromColor(Color(v)))
-      .toList(growable: false);
-  return List.generate(
-      hsl.length,
-      (i) => List.generate(hsl.length, (j) {
-            final dh = (hsl[i].hue - hsl[j].hue).abs();
-            final hue = dh > 180 ? 360 - dh : dh;
-            return hue + 180 * (hsl[i].lightness - hsl[j].lightness).abs();
-          }, growable: false),
-      growable: false);
-}();
-
-Map<String, int> noteAccentColors(Iterable<Note> notes) {
-  final ordered = notes.toList()
-    ..sort((a, b) {
-      final byTime = a.createAt.compareTo(b.createAt);
-      return byTime != 0 ? byTime : a.id.compareTo(b.id);
-    });
-  final used = <int>{};
-  final result = <String, int>{};
-  for (final note in ordered) {
-    final base = _boundPaletteIndex(note.id);
-    var chosen = base;
-    if (used.any((u) => _paletteDistance[base][u] < noteAccentCloseDistance)) {
-      var best = -1.0;
-      for (var i = 0; i < notebookPalette.length; i++) {
-        var nearest = double.infinity;
-        for (final u in used) {
-          final d = _paletteDistance[i][u];
-          if (d < nearest) nearest = d;
-          if (nearest <= best) break;
-        }
-        if (nearest > best) {
-          best = nearest;
-          chosen = i;
-        }
-      }
-    }
-    used.add(chosen);
-    result[note.id] = notebookPalette[chosen];
-  }
-  return result;
 }
 
 class NoteCard extends StatelessWidget {
@@ -241,6 +187,7 @@ class NoteCard extends StatelessWidget {
     required this.onTap,
     this.onContext,
     this.tintColor,
+    this.striped = true,
     this.highlight,
     this.selected = false,
     this.dense = false,
@@ -253,6 +200,7 @@ class NoteCard extends StatelessWidget {
   final VoidCallback onTap;
   final void Function(Offset globalPosition)? onContext;
   final Color? tintColor;
+  final bool striped;
   final String? highlight;
   final bool selected;
   final bool dense;
@@ -281,42 +229,55 @@ class NoteCard extends StatelessWidget {
           onSecondaryTapUp: onContext == null
               ? null
               : (details) => onContext!(details.globalPosition),
-          child: CustomPaint(
-            foregroundPainter: tintColor == null
-                ? null
-                : _NoteCardBracketPainter(
-                    accent: Color.lerp(tintColor!, t.surface, noteBracketMute)!,
-                    outline: selected ? tintColor! : t.hairline,
-                  ),
+          child: Container(
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radiusMd),
+              border: Border.all(
+                color: selected
+                    ? (tintColor ?? t.accent)
+                    : t.hairline,
+              ),
+            ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(radiusMd - 1),
-              child: Padding(
-                padding: dense
-                    ? const EdgeInsets.fromLTRB(
-                        spaceMd, spaceSm, spaceMd, spaceSm)
-                    : const EdgeInsets.all(spaceMd),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: HighlightText(
-                        text: title,
-                        needle: highlight,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(letterSpacing: -0.1),
-                        maxLines: 1,
-                      ),
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: dense
+                        ? const EdgeInsets.fromLTRB(
+                            spaceMd, spaceSm, spaceMd, spaceSm)
+                        : const EdgeInsets.all(spaceMd),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: HighlightText(
+                            text: title,
+                            needle: highlight,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(letterSpacing: -0.1),
+                            maxLines: 1,
+                          ),
+                        ),
+                        if (locked) ...[
+                          const SizedBox(width: spaceXs),
+                          Icon(Icons.lock_outline,
+                              size: 16, color: t.inkMuted),
+                        ],
+                        if (conflicted) ...[
+                          const SizedBox(width: spaceXs),
+                          Icon(Icons.sync_problem, size: 16, color: t.danger),
+                        ],
+                      ],
                     ),
-                    if (locked) ...[
-                      const SizedBox(width: spaceXs),
-                      Icon(Icons.lock_outline,
-                          size: 16, color: t.inkMuted),
-                    ],
-                    if (conflicted) ...[
-                      const SizedBox(width: spaceXs),
-                      Icon(Icons.sync_problem, size: 16, color: t.danger),
-                    ],
-                  ],
-                ),
+                  ),
+                  if (striped && tintColor != null)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      child: Container(width: 3, color: tintColor),
+                    ),
+                ],
               ),
             ),
           ),
@@ -324,55 +285,6 @@ class NoteCard extends StatelessWidget {
       ),
     );
   }
-}
-
-Path noteCardBracketPath(Size size) {
-  const radius = radiusMd;
-  const inset = 1.5;
-  final mid = Offset(
-    radius - (radius - inset) * 0.70710678,
-    radius - (radius - inset) * 0.70710678,
-  );
-  return Path()
-    ..moveTo(mid.dx, mid.dy)
-    ..arcToPoint(Offset(inset, radius),
-        radius: Radius.circular(radius - inset), clockwise: false)
-    ..lineTo(inset, size.height - radius)
-    ..arcToPoint(Offset(mid.dx, size.height - mid.dy),
-        radius: Radius.circular(radius - inset), clockwise: false);
-}
-
-class _NoteCardBracketPainter extends CustomPainter {
-  _NoteCardBracketPainter({required this.accent, required this.outline});
-
-  final Color accent;
-  final Color outline;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        (Offset.zero & size).deflate(0.5),
-        Radius.circular(radiusMd - 0.5),
-      ),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = outline,
-    );
-    canvas.drawPath(
-      noteCardBracketPath(size),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round
-        ..color = accent,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_NoteCardBracketPainter oldDelegate) =>
-      oldDelegate.accent != accent || oldDelegate.outline != outline;
 }
 
 class HighlightText extends StatelessWidget {

@@ -6,6 +6,7 @@ import '../data/app_db.dart';
 import '../state/app_state.dart';
 import 'dialogs.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 class BlogSettingsPage extends StatefulWidget {
   const BlogSettingsPage({super.key, required this.state, this.notebookId});
@@ -492,12 +493,10 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
         padding: const EdgeInsets.all(spaceMd),
         child: Row(
           children: [
-            Container(
+            SizedBox(
               width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: Color(notebook.color),
-                shape: BoxShape.circle,
+              child: Center(
+                child: NotebookColorBar(color: Color(notebook.color)),
               ),
             ),
             const SizedBox(width: spaceMd),

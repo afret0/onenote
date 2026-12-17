@@ -96,12 +96,12 @@ class _NotebookSearchDialogState extends State<_NotebookSearchDialog> {
             children: [
               Row(
                 children: [
-                  Container(
+                  SizedBox(
                     width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                        color: Color(widget.notebook.color),
-                        shape: BoxShape.circle),
+                    child: Center(
+                      child: NotebookColorBar(
+                          color: Color(widget.notebook.color), height: 12),
+                    ),
                   ),
                   const SizedBox(width: spaceSm),
                   Expanded(
