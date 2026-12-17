@@ -134,6 +134,23 @@ void main() {
         contains('POST afret0/afret0.github.io/git/refs'));
   });
 
+  test('publishablePostCount 计已发布文章, 排除关于页与无记录', () async {
+    expect(await state.blog.publishablePostCount(), 0);
+    final nb = await db.createNotebook('博客本');
+    await state.setNotebookType(nb.id, AppDb.notebookTypeBlog);
+    now += 1000;
+    final a = await db.createNote(nb.id, title: '甲', content: 'a');
+    await state.publishBlogNote(a, meta('jia', title: '甲'));
+    now += 1000;
+    final b = await db.createNote(nb.id, title: '乙', content: 'b');
+    await state.publishBlogNote(b, meta('yi', title: '乙'));
+    expect(await state.blog.publishablePostCount(), 2);
+    now += 1000;
+    final about = await db.createNote(nb.id, title: '关于', content: 'about');
+    await state.publishBlogNote(about, meta('about', title: '关于', page: 'about'));
+    expect(await state.blog.publishablePostCount(), 2);
+  });
+
   test('额外 front matter 保留, hideInList 不进首页但进归档', () async {
     final nb = await db.createNotebook('博客本');
     now += 1000;

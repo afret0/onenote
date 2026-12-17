@@ -208,6 +208,28 @@ class BlogService {
     return records;
   }
 
+  Future<int> publishablePostCount({String? notebookId}) async {
+    final config = await configFor(notebookId);
+    final records = await allRecords();
+    var count = 0;
+    for (final entry in records.entries) {
+      if (entry.value.isAbout) {
+        continue;
+      }
+      final note = await db.findNote(entry.key);
+      if (note == null) {
+        continue;
+      }
+      final resolved = await configFor(note.notebookId);
+      if (resolved.effectiveDeployRepo != config.effectiveDeployRepo ||
+          resolved.effectiveSiteUrl != config.effectiveSiteUrl) {
+        continue;
+      }
+      count++;
+    }
+    return count;
+  }
+
   String? _configError(BlogConfig config) {
     if (!config.publishConfigured) {
       return '请先在设置 → 博客里配置部署仓库与访问令牌';

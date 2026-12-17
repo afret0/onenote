@@ -122,7 +122,19 @@ void main() {
   });
 
   testWidgets('博客本右键发布全站推送并提示', (tester) async {
-    final (_, state, _, _) = await seed(tester);
+    final (db, state, _, post) = await seed(tester);
+    await tester.runAsync(() async {
+      final outcome = await state.publishBlogNote(
+          post,
+          BlogPostMeta(
+              title: '游记',
+              filename: 'travel',
+              dateMs: post.createAt,
+              tags: const []));
+      expect(outcome.ok, isTrue, reason: outcome.error);
+      await db.saveNote(post.id, '游记', '旅行正文更新');
+    });
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ScopeTile, '博客本'),
         buttons: kSecondaryButton);
     await tester.pumpAndSettle();
@@ -130,6 +142,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('全站已重建并推送到部署仓库'), findsOneWidget);
     expect(state.blog.rebuilding, isFalse);
+    expect(github.files['afret0/afret0.github.io']!.keys, contains('index.html'));
+    await flushSnackBar(tester);
+  });
+
+  testWidgets('无已发布文章时发布全站先弹清空确认, 取消不重建', (tester) async {
+    final (_, state, _, _) = await seed(tester);
+    await tester.tap(find.widgetWithText(ScopeTile, '博客本'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发布博客'));
+    await tester.pumpAndSettle();
+    expect(find.text('没有可发布的文章'), findsOneWidget);
+    expect(
+        find.textContaining('重建会把线上站点的现有文章全部清空'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(state.blog.rebuilding, isFalse);
+    expect(github.files['afret0/afret0.github.io'], isNull);
+    expect(find.textContaining('全站已重建并推送到部署仓库'), findsNothing);
+  });
+
+  testWidgets('无已发布文章时确认清空后仍重建', (tester) async {
+    final (_, _, _, _) = await seed(tester);
+    await tester.tap(find.widgetWithText(ScopeTile, '博客本'),
+        buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发布博客'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '清空并重建'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('全站已重建并推送到部署仓库'), findsOneWidget);
     expect(github.files['afret0/afret0.github.io']!.keys, contains('index.html'));
     await flushSnackBar(tester);
   });

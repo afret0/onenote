@@ -184,6 +184,21 @@ class _BlogSettingsPageState extends State<BlogSettingsPage> {
   }
 
   Future<void> _rebuildSite() async {
+    final postCount =
+        await state.blog.publishablePostCount(notebookId: widget.notebookId);
+    if (!mounted) {
+      return;
+    }
+    if (postCount == 0) {
+      final ok = await confirm(context,
+          title: '没有可发布的文章',
+          message: '这个站点当前没有已发布的文章，重建会把线上站点的现有文章全部清空。确认继续重建？',
+          confirmLabel: '清空并重建',
+          danger: true);
+      if (!ok || !mounted) {
+        return;
+      }
+    }
     await state.blog.rebuildNow(notebookId: widget.notebookId);
   }
 

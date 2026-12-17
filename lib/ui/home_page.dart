@@ -363,6 +363,21 @@ class _HomePageState extends State<HomePage> {
       _snack('已有发布或重建任务进行中');
       return;
     }
+    final postCount =
+        await state.blog.publishablePostCount(notebookId: notebook.id);
+    if (!mounted) {
+      return;
+    }
+    if (postCount == 0) {
+      final ok = await confirm(context,
+          title: '没有可发布的文章',
+          message: '这个站点当前没有已发布的文章，重建会把线上站点的现有文章全部清空。确认继续重建？',
+          confirmLabel: '清空并重建',
+          danger: true);
+      if (!ok || !mounted) {
+        return;
+      }
+    }
     final navigator = Navigator.of(context);
     final progressRoute = DialogRoute<void>(
       context: context,
