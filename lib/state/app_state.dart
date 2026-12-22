@@ -5,12 +5,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
-import '../blog/blog_config.dart';
-import '../blog/blog_mirror.dart';
-import '../blog/blog_service.dart';
 import '../clip/clip_server.dart';
 import '../data/app_db.dart';
 import '../data/app_log.dart';
@@ -54,9 +50,7 @@ class AppState extends ChangeNotifier {
       {RemoteStore? syncStoreOverride,
       this.fontStoreOverride,
       this.spaceId,
-      AppDb? globalDb,
-      http.Client? blogHttpClient,
-      BlogSftpConnect? blogSftpConnect})
+      AppDb? globalDb})
       : globalDb = globalDb ?? db {
     vault = ContentVault(db,
         attachments: () => attachments, diskCache: () => decryptCache);
@@ -68,17 +62,6 @@ class AppState extends ChangeNotifier {
     sync.addListener(_onSyncChanged);
     sync.onMaintenance = runDailyBackup;
     attempts = LockAttempts(this.globalDb);
-    blog = BlogService(
-        db: db,
-        vault: vault,
-        httpClient: blogHttpClient,
-        sftpConnect: blogSftpConnect);
-    blog.onChanged = () {
-      if (!_disposed) {
-        notifyListeners();
-      }
-    };
-    blog.onResult = notifyBlogResult;
   }
 
   static const sidebarMinWidth = 200.0;
@@ -126,8 +109,6 @@ class AppState extends ChangeNotifier {
 
   late final SyncEngine sync;
   late final ContentVault vault;
-  late final BlogService blog;
-  Map<String, BlogPublishRecord> blogRecords = {};
 
   AttachmentStore? attachments;
   DecryptCache? decryptCache;
@@ -205,29 +186,6 @@ class AppState extends ChangeNotifier {
     }
     final pending = List<String>.of(_pendingClipNotices);
     _pendingClipNotices.clear();
-    return pending;
-  }
-
-  void Function(BlogLastResult result)? onBlogResult;
-  final List<BlogLastResult> _pendingBlogNotices = [];
-
-  void notifyBlogResult(BlogLastResult result) {
-    final handler = onBlogResult;
-    if (handler != null) {
-      handler(result);
-    } else {
-      _pendingBlogNotices.add(result);
-      developer.log(
-          'hit, 主页未挂载博客结果挂起, pending: ${_pendingBlogNotices.length}');
-    }
-  }
-
-  List<BlogLastResult> takePendingBlogNotices() {
-    if (_pendingBlogNotices.isEmpty) {
-      return const [];
-    }
-    final pending = List<BlogLastResult>.of(_pendingBlogNotices);
-    _pendingBlogNotices.clear();
     return pending;
   }
 
@@ -444,20 +402,16 @@ class AppState extends ChangeNotifier {
     _leaseSweep?.cancel();
     _leaseSweep = null;
     _pendingClipNotices.clear();
-    _pendingBlogNotices.clear();
     unawaited(_clipServer?.stop());
     _clipServer = null;
     sync.removeListener(_onSyncChanged);
     sync.dispose();
-    blog.dispose();
     super.dispose();
   }
 
   Future<void> refresh() async {
     notebooks = await db.listNotebooks();
     _noteIndex = {for (final n in await db.listAllNotes()) n.id: n};
-    blogRecords = await blog.allRecords();
-    await blog.loadLastResult();
     await _loadSearchSelection();
     if (scope.kind == NoteScopeKind.notebook &&
         !notebooks.any((n) => n.id == scope.notebookId)) {
@@ -1075,50 +1029,6 @@ class AppState extends ChangeNotifier {
     _pushAfterWrite('setNotebookColor');
   }
 
-  Future<void> setNotebookType(String id, String type) async {
-    if (isNotebookLocked(id)) {
-      developer.log('skip, 笔记本已上锁拦截改类型, notebookId: $id');
-      return;
-    }
-    await db.setNotebookType(id, type);
-    await refresh();
-    _pushAfterWrite('setNotebookType');
-  }
-
-  bool isBlogNotebook(String notebookId) =>
-      _notebook(notebookId)?.type == AppDb.notebookTypeBlog;
-
-  Future<BlogPublishOutcome> publishBlogNote(
-      Note note, BlogPostMeta meta) async {
-    final outcome = await blog.publishNote(note: note, meta: meta);
-    if (outcome.ok) {
-      await refresh();
-    }
-    return outcome;
-  }
-
-  Future<String?> unpublishBlogNote(String noteId) async {
-    final error = await blog.unpublishNote(noteId);
-    if (error == null) {
-      await refresh();
-    }
-    return error;
-  }
-
-  Future<BlogMirrorOutcome> mirrorBlogNow({String? notebookId}) =>
-      blog.mirrorNow(notebookId: notebookId);
-
-  Future<void> saveBlogGlobalConfig(BlogConfig config) async {
-    await blog.saveGlobalConfig(config);
-    _pushAfterWrite('saveBlogGlobalConfig');
-  }
-
-  Future<void> saveBlogOverride(
-      String notebookId, BlogOverride? override) async {
-    await blog.saveOverride(notebookId, override);
-    _pushAfterWrite('saveBlogOverride');
-  }
-
   Future<void> moveNotebook(String id, int delta) async {
     await db.moveNotebook(id, delta);
     await refresh();
@@ -1201,7 +1111,6 @@ class AppState extends ChangeNotifier {
     searchNoteExclusions.remove(id);
     await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
     await db.deleteSetting('${AppDb.searchExcludeUpdateAtPrefix}$id');
-    await db.deleteSetting('${AppDb.blogOverridePrefix}$id');
     await refresh();
     await _persistView();
     _pushAfterWrite('deleteNotebook');
@@ -1484,7 +1393,6 @@ class AppState extends ChangeNotifier {
     await db.hardDeleteNote(id);
     await db.addTombstone(id, AppDb.syncKindNote);
     await KeyCustody.instance.drop(_custodyAccount(ContentCipher.noteScope(id)));
-    await db.deleteSetting('${AppDb.blogPubPrefix}$id');
     await _pruneSearchExclusions({id});
     if (openNoteId == id) {
       openNoteId = null;

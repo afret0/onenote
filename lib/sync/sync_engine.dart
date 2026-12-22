@@ -566,7 +566,6 @@ class SyncEngine extends ChangeNotifier {
         'color': notebook.color,
         if (notebook.sortKey != null) 'sortKey': notebook.sortKey,
         if (notebook.lock != null) 'lock': notebook.lock,
-        if (notebook.type != AppDb.notebookTypeNormal) 'type': notebook.type,
         'createAt': notebook.createAt,
         'updateAt': notebook.updateAt,
         'deviceId': deviceId,
@@ -683,7 +682,7 @@ class SyncEngine extends ChangeNotifier {
       if (local == null) {
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock, type: entry.type);
+            lock: entry.lock);
         await db.setSyncState(entry.id, AppDb.syncKindNotebook, remoteJson);
         if (localTomb != null) {
           await db.removeTombstone(entry.id);
@@ -716,7 +715,7 @@ class SyncEngine extends ChangeNotifier {
         }
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock, type: entry.type);
+            lock: entry.lock);
         await db.setSyncState(entry.id, AppDb.syncKindNotebook, remoteJson);
         _stats.changedLocal = true;
         developer.log(
@@ -944,130 +943,6 @@ class SyncEngine extends ChangeNotifier {
             : PrivacySpaceRef.fromJson(remote.privacy!));
     await _adoptLockMarkers(mergedApp, mergedPrivacy);
     await _mergeSearchSelection(remote);
-    await _mergeBlogConfig(remote);
-  }
-
-  Future<_BlogConfigMerge> _mergeBlogConfig(SyncManifest remote) async {
-    final settings = await db.allSettings();
-    final liveNotebooks = {
-      for (final notebook in await db.listNotebooks()) notebook.id,
-      ...remote.notebooks.keys,
-    };
-    for (final tomb in await db.listTombstones()) {
-      if (tomb.kind == AppDb.syncKindNotebook) {
-        liveNotebooks.remove(tomb.id);
-      }
-    }
-    remote.tombstones.forEach((id, tomb) {
-      if (tomb.kind == AppDb.syncKindNotebook) {
-        liveNotebooks.remove(id);
-      }
-    });
-
-    final localConfig = <String, String>{};
-    for (final key in AppDb.blogConfigKeys) {
-      final value = settings[key];
-      if (value != null) {
-        localConfig[key] = value;
-      }
-    }
-    final deadOverrides = <String>[];
-    settings.forEach((key, value) {
-      if (!key.startsWith(AppDb.blogOverridePrefix)) {
-        return;
-      }
-      final id = key.substring(AppDb.blogOverridePrefix.length);
-      if (liveNotebooks.contains(id)) {
-        localConfig[key] = value;
-      } else {
-        deadOverrides.add(key);
-      }
-    });
-    for (final key in deadOverrides) {
-      await db.deleteSetting(key);
-      _stats.changedLocal = true;
-      developer.log('done, 笔记本已删除清理博客独立配置, key: $key');
-    }
-
-    var localTs = 0;
-    final rawTs = settings[AppDb.blogConfigUpdateAtKey];
-    final localHas = localConfig.isNotEmpty || rawTs != null;
-    if (localHas) {
-      if (rawTs == null) {
-        localTs = db.clock();
-        await db.setSetting(AppDb.blogConfigUpdateAtKey, '$localTs');
-        developer.log('done, 本地博客配置首次同步补时间戳, updateAt: $localTs');
-      } else {
-        localTs = int.tryParse(rawTs) ?? 0;
-      }
-    }
-
-    Map<String, String>? merged;
-    var mergedTs = 0;
-    if (remote.blogConfig != null &&
-        (!localHas || remote.blogConfigUpdateAt > localTs)) {
-      merged = {
-        for (final entry in remote.blogConfig!.entries)
-          if (!entry.key.startsWith(AppDb.blogOverridePrefix) ||
-              liveNotebooks.contains(
-                  entry.key.substring(AppDb.blogOverridePrefix.length)))
-            entry.key: entry.value,
-      };
-      mergedTs = remote.blogConfigUpdateAt;
-      for (final key in AppDb.blogConfigKeys) {
-        final desired = merged[key];
-        if (desired == settings[key]) {
-          continue;
-        }
-        if (desired == null) {
-          await db.deleteSetting(key);
-        } else {
-          await db.setSetting(key, desired);
-        }
-        _stats.changedLocal = true;
-      }
-      for (final entry in merged.entries) {
-        if (entry.key.startsWith(AppDb.blogOverridePrefix) &&
-            settings[entry.key] != entry.value) {
-          await db.setSetting(entry.key, entry.value);
-          _stats.changedLocal = true;
-        }
-      }
-      for (final key in localConfig.keys) {
-        if (key.startsWith(AppDb.blogOverridePrefix) &&
-            !merged.containsKey(key)) {
-          await db.deleteSetting(key);
-          _stats.changedLocal = true;
-        }
-      }
-      await db.setSetting(AppDb.blogConfigUpdateAtKey, '$mergedTs');
-      developer.log(
-          'done, 博客配置已随远端更新, keys: ${merged.length}, updateAt: $mergedTs');
-    } else if (localHas) {
-      merged = localConfig;
-      mergedTs = localTs;
-    }
-    return _BlogConfigMerge(merged, mergedTs);
-  }
-
-  Future<void> _rebuildBlogConfig(SyncManifest remote) async {
-    final settings = await db.allSettings();
-    for (final key in settings.keys) {
-      if (AppDb.blogConfigKeys.contains(key) ||
-          key == AppDb.blogConfigUpdateAtKey ||
-          key.startsWith(AppDb.blogOverridePrefix)) {
-        await db.deleteSetting(key);
-      }
-    }
-    if (remote.blogConfig != null) {
-      for (final entry in remote.blogConfig!.entries) {
-        await db.setSetting(entry.key, entry.value);
-      }
-      await db.setSetting(
-          AppDb.blogConfigUpdateAtKey, '${remote.blogConfigUpdateAt}');
-    }
-    developer.log(
-        'done, 博客配置已按远端重建, keys: ${remote.blogConfig?.length ?? 0}');
   }
 
   Future<_SearchSelectionMerge> _mergeSearchSelection(
@@ -1327,7 +1202,6 @@ class SyncEngine extends ChangeNotifier {
             : PrivacySpaceRef.fromJson(remote.privacy!));
     await _adoptLockMarkers(mergedApp, mergedPrivacy);
     final selection = await _mergeSearchSelection(remote);
-    final blogMerge = await _mergeBlogConfig(remote);
     final merged = SyncManifest(
       updatedAt: remote.updatedAt,
       notebooks: {...remote.notebooks},
@@ -1340,8 +1214,6 @@ class SyncEngine extends ChangeNotifier {
       searchScope: selection.scope,
       searchScopeUpdateAt: selection.scopeUpdateAt,
       searchNoteExclusions: selection.selections,
-      blogConfig: blogMerge.config,
-      blogConfigUpdateAt: blogMerge.updateAt,
     );
     final referencedAssets = <String>{};
 
@@ -1761,7 +1633,7 @@ class SyncEngine extends ChangeNotifier {
       for (final entry in remote.notebooks.values) {
         await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
             entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock, type: entry.type);
+            lock: entry.lock);
         await db.setSyncState(
             entry.id, AppDb.syncKindNotebook, entry.toJson());
       }
@@ -1788,7 +1660,6 @@ class SyncEngine extends ChangeNotifier {
               ? null
               : PrivacySpaceRef.fromJson(remote.privacy!));
       await _rebuildSearchSelection(remote);
-      await _rebuildBlogConfig(remote);
       await db.setSetting(AppDb.syncManifestCacheKey, raw);
       await db.setSetting(AppDb.syncManifestEtagKey, read.object!.etag ?? '');
       lastSyncAt = db.clock();
@@ -1840,13 +1711,6 @@ class _SearchSelectionMerge {
   final Set<String>? scope;
   final int scopeUpdateAt;
   final Map<String, RemoteSearchSelection> selections;
-}
-
-class _BlogConfigMerge {
-  _BlogConfigMerge(this.config, this.updateAt);
-
-  final Map<String, String>? config;
-  final int updateAt;
 }
 
 class _PushResult {

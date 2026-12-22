@@ -16,7 +16,6 @@ import '../lock/biometrics.dart';
 import '../state/app_state.dart';
 import '../update/update_flow.dart';
 import '../window_setup.dart' show isDesktopWindow;
-import 'blog_settings_page.dart';
 import 'dialogs.dart';
 import 'font_catalog_dialog.dart';
 import 'password_prompts.dart';
@@ -97,12 +96,6 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     await _loadRetention();
-  }
-
-  Future<void> _openBlogSettings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => BlogSettingsPage(state: state)),
-    );
   }
 
   void _snack(String message) {
@@ -1544,21 +1537,6 @@ class _SettingsPageState extends State<SettingsPage> {
                         .bodySmall
                         ?.copyWith(color: t.inkFaint)),
               ),
-          ]),
-        ]),
-        _group([
-          _SectionTitle('博客'),
-          _SettingCard(children: [
-            _SettingRow(
-              icon: Icons.public,
-              title: '博客发布',
-              subtitle: '博客笔记本的笔记可发布为文章：GitHub 云端构建，'
-                  '可选 SFTP 增量镜像到服务器',
-              action: state.blog.mirroring
-                  ? '镜像中 ${state.blog.mirrorDone}/${state.blog.mirrorTotal}'
-                  : '',
-              onTap: _openBlogSettings,
-            ),
           ]),
         ]),
         _group([

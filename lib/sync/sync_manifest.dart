@@ -46,7 +46,6 @@ class RemoteNotebook {
     required this.color,
     this.sortKey,
     this.lock,
-    this.type = 'normal',
     required this.createAt,
     required this.updateAt,
     required this.deviceId,
@@ -59,7 +58,6 @@ class RemoteNotebook {
         color: _asInt(json['color'] ?? 0),
         sortKey: json['sortKey'] == null ? null : _asInt(json['sortKey']),
         lock: json['lock'] as String?,
-        type: json['type'] as String? ?? 'normal',
         createAt: _asInt(json['createAt'] ?? 0),
         updateAt: _asInt(json['updateAt'] ?? 0),
         deviceId: json['deviceId'] as String? ?? '',
@@ -71,7 +69,6 @@ class RemoteNotebook {
   final int color;
   final int? sortKey;
   final String? lock;
-  final String type;
   final int createAt;
   final int updateAt;
   final String deviceId;
@@ -83,7 +80,6 @@ class RemoteNotebook {
         'color': color,
         if (sortKey != null) 'sortKey': sortKey,
         if (lock != null) 'lock': lock,
-        if (type != 'normal') 'type': type,
         'createAt': createAt,
         'updateAt': updateAt,
         'deviceId': deviceId,
@@ -187,8 +183,6 @@ class SyncManifest {
     this.searchScope,
     this.searchScopeUpdateAt = 0,
     Map<String, RemoteSearchSelection>? searchNoteExclusions,
-    this.blogConfig,
-    this.blogConfigUpdateAt = 0,
   })  : notebooks = notebooks ?? {},
         notes = notes ?? {},
         assets = assets ?? {},
@@ -230,14 +224,6 @@ class SyncManifest {
               for (final item in (json['searchScope'] as List)) item as String,
             },
       searchScopeUpdateAt: _asInt(json['searchScopeUpdateAt'] ?? 0),
-      blogConfig: json['blogConfig'] == null
-          ? null
-          : {
-              for (final entry
-                  in (json['blogConfig'] as Map<String, dynamic>).entries)
-                entry.key: entry.value as String,
-            },
-      blogConfigUpdateAt: _asInt(json['blogConfigUpdateAt'] ?? 0),
       searchNoteExclusions: {
         for (final item in (json['searchNoteExclusions'] as List? ?? []))
           (item as Map<String, dynamic>)['notebookId'] as String:
@@ -266,8 +252,6 @@ class SyncManifest {
   final Set<String>? searchScope;
   final int searchScopeUpdateAt;
   final Map<String, RemoteSearchSelection> searchNoteExclusions;
-  final Map<String, String>? blogConfig;
-  final int blogConfigUpdateAt;
 
   bool get isEmpty =>
       notebooks.isEmpty &&
@@ -277,8 +261,7 @@ class SyncManifest {
       appLock == null &&
       privacy == null &&
       searchScope == null &&
-      searchNoteExclusions.isEmpty &&
-      blogConfig == null;
+      searchNoteExclusions.isEmpty;
 
   String encode() {
     final notebookList = notebooks.values.toList()
@@ -308,12 +291,6 @@ class SyncManifest {
         'searchNoteExclusions': [
           for (final s in selectionList) s.toJson(),
         ],
-      if (blogConfig != null)
-        'blogConfig': {
-          for (final key in blogConfig!.keys.toList()..sort())
-            key: blogConfig![key],
-        },
-      if (blogConfig != null) 'blogConfigUpdateAt': blogConfigUpdateAt,
     });
   }
 }
