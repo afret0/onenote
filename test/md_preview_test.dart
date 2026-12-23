@@ -191,6 +191,21 @@ void main() {
         findsNothing);
   });
 
+  testWidgets('touch tap on md link opens the attachment menu',
+      (tester) async {
+    final (_, state, _, mdId) = await seed(
+        tester, (id) => '[plan.md](onenote-asset://$id)');
+    final topLeft = tester.getTopLeft(mdLink('plan.md'));
+    await tester.tapAt(topLeft + const Offset(30, 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('展开'), findsOneWidget);
+    await tapMenu(tester, '展开');
+    await waitPreviewLoaded(tester);
+    expect(state.mdCollapsed[mdId], false);
+    expect(tester.getSize(preview()).height, greaterThan(0));
+  });
+
   testWidgets('md inside md preview stays a plain link', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;

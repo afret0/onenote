@@ -412,11 +412,18 @@ class _MarkdownViewState extends State<MarkdownView> {
           (e.position - downPos).distance <= kTouchSlop &&
           DateTime.now().millisecondsSinceEpoch - downMs < 500) {
         final match = AttachmentStore.refPattern.firstMatch(href);
-        if (match != null &&
-            isPdfLinkText(
-                link.toPlainText().replaceAll(RegExp(r'[\uFFFC]'), ''))) {
-          widget.onAttachmentPdfTap?.call(match.group(1)!, link.refOrdinal);
-          return;
+        if (match != null) {
+          final plain =
+              link.toPlainText().replaceAll(RegExp(r'[\uFFFC]'), '');
+          if (isPdfLinkText(plain)) {
+            widget.onAttachmentPdfTap?.call(match.group(1)!, link.refOrdinal);
+            return;
+          }
+          if (isMarkdownLinkText(plain)) {
+            widget.onAttachmentContext
+                ?.call(match.group(1)!, link.refOrdinal, e.position);
+            return;
+          }
         }
       }
       if (!pressed || link == null || href == null) {
