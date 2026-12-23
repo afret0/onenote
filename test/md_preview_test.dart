@@ -206,6 +206,19 @@ void main() {
     expect(tester.getSize(preview()).height, greaterThan(0));
   });
 
+  testWidgets('preview card stays within the note text column',
+      (tester) async {
+    final (_, _, _, _) = await seed(
+        tester, (id) => 'before\n\n[plan.md](onenote-asset://$id)\n\nafter');
+    await openMenu(tester, 'plan.md');
+    await tapMenu(tester, '展开');
+    await waitPreviewLoaded(tester);
+    final linkRect = tester.getRect(mdLink('plan.md'));
+    final cardRect = tester.getRect(preview());
+    expect(cardRect.width, lessThanOrEqualTo(noteTextColumnWidth + 1));
+    expect((cardRect.left - linkRect.left).abs(), lessThan(2));
+  });
+
   testWidgets('md inside md preview stays a plain link', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;

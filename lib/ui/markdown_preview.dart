@@ -194,20 +194,22 @@ class _MarkdownPreviewState extends State<MarkdownPreview> {
         child: MarkdownView(
           content: _content!,
           attachments: widget.store,
-          columnWidth: cap == null ? null : cap - spaceMd * 2,
           gutter: spaceMd.toDouble(),
           tint: widget.tint,
         ),
       );
     }
-    return Container(
-      margin: const EdgeInsets.only(top: spaceSm),
-      padding: const EdgeInsets.symmetric(vertical: spaceSm),
-      decoration: BoxDecoration(
-        border: Border.all(color: t.hairline),
-        borderRadius: BorderRadius.circular(spaceSm),
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: cap ?? noteTextColumnWidth),
+      child: Container(
+        margin: const EdgeInsets.only(top: spaceSm),
+        padding: const EdgeInsets.symmetric(vertical: spaceSm),
+        decoration: BoxDecoration(
+          border: Border.all(color: t.hairline),
+          borderRadius: BorderRadius.circular(spaceSm),
+        ),
+        child: body,
       ),
-      child: body,
     );
   }
 
