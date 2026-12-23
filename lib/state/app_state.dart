@@ -1135,9 +1135,20 @@ class AppState extends ChangeNotifier {
     final note = await db.createNote(target, format: defaultNoteFormat);
     await vault.sealNote(note.id);
     await refresh();
+    _autoEditNoteId = note.id;
     await openNote(note.id);
     _pushAfterWrite('createNote');
     return note;
+  }
+
+  String? _autoEditNoteId;
+
+  bool takeAutoEditNote(String noteId) {
+    if (_autoEditNoteId == noteId) {
+      _autoEditNoteId = null;
+      return true;
+    }
+    return false;
   }
 
   Future<Note> clipNote(

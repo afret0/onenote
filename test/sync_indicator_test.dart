@@ -35,6 +35,14 @@ class _HangingStore extends FakeRemoteStore {
 void main() {
   testWidgets('同步进行中顶部进度条与文字提示, 新建与保存本地优先不阻塞, 完成后收敛',
       (WidgetTester tester) async {
+    NativeTransport.debugOverride = NativeTransport.testing()
+      ..invokeHandler = (call) async {
+        if (call.method == 'initialize') {
+          return {'view': (call.arguments as Map)['view']};
+        }
+        return null;
+      };
+    addTearDown(() => NativeTransport.debugOverride = null);
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);

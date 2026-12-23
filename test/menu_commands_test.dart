@@ -1,5 +1,7 @@
 import 'dart:io';
 
+// ignore: implementation_imports
+import 'package:desktop_drop/src/native_transport.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +15,14 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<AppDb> seed(WidgetTester tester, {String? themeMode}) async {
+    NativeTransport.debugOverride = NativeTransport.testing()
+      ..invokeHandler = (call) async {
+        if (call.method == 'initialize') {
+          return {'view': (call.arguments as Map)['view']};
+        }
+        return null;
+      };
+    addTearDown(() => NativeTransport.debugOverride = null);
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);

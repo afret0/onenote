@@ -1,5 +1,7 @@
 import 'dart:io';
 
+// ignore: implementation_imports
+import 'package:desktop_drop/src/native_transport.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,14 @@ import 'package:onenote/ui/widgets.dart';
 
 void main() {
   Future<(AppDb, AppState, void Function())> seed(WidgetTester tester) async {
+    NativeTransport.debugOverride = NativeTransport.testing()
+      ..invokeHandler = (call) async {
+        if (call.method == 'initialize') {
+          return {'view': (call.arguments as Map)['view']};
+        }
+        return null;
+      };
+    addTearDown(() => NativeTransport.debugOverride = null);
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -55,7 +65,9 @@ void main() {
     expect(headerAdd, findsOneWidget);
     bump();
     await tester.tap(headerAdd);
-    await tester.pumpAndSettle();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
 
     expect(state.notes.length, 31);
     expect(state.openNoteId, state.notes.first.id);

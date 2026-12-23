@@ -84,6 +84,8 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
   bool _suppressTx = false;
   StreamSubscription<EditorTransactionValue>? _txSub;
   final FocusNode _editorFocus = FocusNode();
+  final FocusNode _titleFocus = FocusNode();
+  bool _autoFocusTitle = false;
 
   List<MarkdownTocEntry> _tocEntries = [];
   final Map<String, GlobalKey> _headingKeys = {};
@@ -148,6 +150,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     _replaceController.dispose();
     _findFocus.dispose();
     _editorFocus.dispose();
+    _titleFocus.dispose();
     _boundPosition?.removeListener(_onScroll);
     _editorScroll?.dispose();
     _editorState?.dispose();
@@ -161,6 +164,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     }
     final noKey = ContentCipher.isEncrypted(note.content) &&
         !state.canViewNoteContent(note);
+    final autoFocusTitle = !noKey && state.takeAutoEditNote(widget.noteId);
     _titleController.text = note.title;
     _attachDocument(noKey ? '' : note.content);
     setState(() {
@@ -168,7 +172,15 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
       _contentNoKey = noKey;
       _dirty = false;
       _saveStatus = '';
+      _autoFocusTitle = autoFocusTitle;
     });
+    if (autoFocusTitle) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _titleFocus.requestFocus();
+        }
+      });
+    }
     _rebuildToc();
     _rebuildMatches();
     _scheduleFirstMatch();
@@ -1133,7 +1145,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
       editorState: editorState,
       editorScrollController: _editorScroll,
       shrinkWrap: true,
-      autoFocus: true,
+      autoFocus: !_autoFocusTitle,
       focusedSelection: activeMatch == null
           ? null
           : Selection.single(
@@ -1187,6 +1199,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
               Expanded(
                 child: TextField(
                   controller: _titleController,
+                  focusNode: _titleFocus,
                   readOnly: _contentNoKey,
                   onChanged: (_) {
                     _dirty = true;

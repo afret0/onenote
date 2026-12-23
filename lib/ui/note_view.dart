@@ -250,6 +250,11 @@ class NoteViewState extends State<NoteView> {
     }
     final noKey = ContentCipher.isEncrypted(note.content) &&
         !state.canViewNoteContent(note);
+    final autoEdit = !_editing &&
+        !_titleEditing &&
+        !noKey &&
+        note.format == AppDb.noteFormatMarkdown &&
+        state.takeAutoEditNote(widget.noteId);
     setState(() {
       _note = note;
       _contentNoKey = noKey;
@@ -257,7 +262,19 @@ class NoteViewState extends State<NoteView> {
         _titleController.text = note.title;
         _contentController.text = noKey ? '' : note.content;
       }
+      if (autoEdit) {
+        _editing = true;
+        _dirty = false;
+        _saveStatus = '';
+      }
     });
+    if (autoEdit) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _editing) {
+          _titleFocus.requestFocus();
+        }
+      });
+    }
     if (jumpToFirstMatch) {
       _scheduleFirstMatch();
     }

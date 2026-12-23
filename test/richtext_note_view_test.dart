@@ -84,6 +84,22 @@ void main() {
     expect(find.byType(AppFlowyEditor), findsNothing);
   });
 
+  testWidgets('新建富文本笔记焦点自动落在标题而非正文编辑器', (WidgetTester tester) async {
+    final (_, state, _, _) = await seed(tester);
+    late Note fresh;
+    await tester.runAsync(() async {
+      await state.setDefaultNoteFormat(AppDb.noteFormatRichtext);
+      fresh = (await state.createNote())!;
+    });
+    await pumpNote(tester, state, fresh.id);
+    expect(find.byType(RichTextNoteView), findsOneWidget);
+    final titleField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '标题');
+    expect(titleField, findsOneWidget);
+    expect(tester.widget<TextField>(titleField).focusNode!.hasFocus, isTrue,
+        reason: '新建富文本笔记焦点应在标题');
+  });
+
   testWidgets('搜索打开富文本笔记自动滚动并选中首个命中', (WidgetTester tester) async {
     final (db, state, _, richtext) = await seed(tester);
     final filler = List.generate(80, (i) => '填充段落 $i').join('\n\n');

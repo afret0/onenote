@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+// ignore: implementation_imports
+import 'package:desktop_drop/src/native_transport.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -44,6 +46,14 @@ void main() {
   }
 
   Future<(AppState, _HangingStore)> seed(WidgetTester tester) async {
+    NativeTransport.debugOverride = NativeTransport.testing()
+      ..invokeHandler = (call) async {
+        if (call.method == 'initialize') {
+          return {'view': (call.arguments as Map)['view']};
+        }
+        return null;
+      };
+    addTearDown(() => NativeTransport.debugOverride = null);
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -106,5 +116,29 @@ void main() {
     await tester.tap(add);
     await pumpFrames(tester);
     expect(state.notes.length, 4);
+  });
+
+  testWidgets('新建笔记立即进入编辑模式且焦点落在标题, 不等挂死的同步',
+      (WidgetTester tester) async {
+    final (state, store) = await seed(tester);
+    expect(state.sync.syncing, true);
+
+    await tester.tap(find.bySemanticsLabel('新建笔记'));
+    await pumpFrames(tester);
+
+    expect(state.notes.length, 4);
+    expect(state.sync.syncing, true, reason: '同步仍挂死, 自动编辑不得等待它');
+    expect(find.byIcon(Icons.check), findsOneWidget, reason: '新建后应激活编辑模式');
+    final titleField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '标题');
+    expect(titleField, findsOneWidget);
+    final titleFocus = tester.widget<TextField>(titleField).focusNode!;
+    expect(titleFocus.hasFocus, isTrue, reason: '焦点应自动落在标题输入框');
+    final contentField =
+        find.byWidgetPredicate((w) => w is TextField && w.expands == true);
+    expect(contentField, findsOneWidget);
+    expect(tester.widget<TextField>(contentField).focusNode!.hasFocus, isFalse,
+        reason: '焦点在标题而非正文');
+    expect(store.readStarted.isCompleted, true);
   });
 }
