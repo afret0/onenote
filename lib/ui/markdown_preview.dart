@@ -72,6 +72,7 @@ class MarkdownPreviewLinkBuilder extends MarkdownElementBuilder {
         mouseCursor: mouseCursor,
         children: [
           TextSpan(text: text, style: style),
+          const TextSpan(text: '\n'),
           WidgetSpan(
             alignment: PlaceholderAlignment.top,
             child: MarkdownPreview(

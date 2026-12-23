@@ -213,10 +213,34 @@ void main() {
     await openMenu(tester, 'plan.md');
     await tapMenu(tester, '展开');
     await waitPreviewLoaded(tester);
-    final linkRect = tester.getRect(mdLink('plan.md'));
+    final bodyLeft = tester.getTopLeft(find.descendant(
+        of: find.byType(MarkdownView),
+        matching: find.text('before', findRichText: true))).dx;
     final cardRect = tester.getRect(preview());
     expect(cardRect.width, lessThanOrEqualTo(noteTextColumnWidth + 1));
-    expect((cardRect.left - linkRect.left).abs(), lessThan(2));
+    expect((cardRect.left - bodyLeft).abs(), lessThan(2));
+  });
+
+  testWidgets('preview sits on its own line in wide panes', (tester) async {
+    final (_, _, _, _) = await seed(
+        tester,
+        (id) =>
+            'before\n\n[webdav轻量迁移与存储方案.md](onenote-asset://$id)\n\nafter',
+        name: 'webdav轻量迁移与存储方案.md');
+    tester.view.physicalSize = const Size(2400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pump();
+    await openMenu(tester, 'webdav轻量迁移与存储方案.md');
+    await tapMenu(tester, '展开');
+    await waitPreviewLoaded(tester);
+    final paraRect =
+        tester.getRect(mdLink('webdav轻量迁移与存储方案.md'));
+    final bodyLeft = tester.getTopLeft(find.descendant(
+        of: find.byType(MarkdownView),
+        matching: find.text('before', findRichText: true))).dx;
+    final cardRect = tester.getRect(preview());
+    expect(cardRect.top, greaterThan(paraRect.top + 20));
+    expect((cardRect.left - bodyLeft).abs(), lessThan(2));
   });
 
   testWidgets('md inside md preview stays a plain link', (tester) async {

@@ -413,8 +413,10 @@ class _MarkdownViewState extends State<MarkdownView> {
           DateTime.now().millisecondsSinceEpoch - downMs < 500) {
         final match = AttachmentStore.refPattern.firstMatch(href);
         if (match != null) {
-          final plain =
-              link.toPlainText().replaceAll(RegExp(r'[\uFFFC]'), '');
+          final plain = link
+              .toPlainText()
+              .replaceAll(RegExp(r'[\uFFFC]'), '')
+              .trim();
           if (isPdfLinkText(plain)) {
             widget.onAttachmentPdfTap?.call(match.group(1)!, link.refOrdinal);
             return;
