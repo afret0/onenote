@@ -18,15 +18,27 @@ import 'sync/fake_remote_store.dart';
 
 class _GatedStore extends FakeRemoteStore {
   Completer<void>? gate;
+  final Completer<void> _entered = Completer<void>();
+  bool get enteredSeen => _entered.isCompleted;
 
   @override
   Future<RemoteReadResult> read(String path, {String? ifNoneMatch}) async {
     final g = gate;
-    gate = null;
     if (g != null) {
+      if (!_entered.isCompleted) {
+        _entered.complete();
+      }
       await g.future;
     }
     return super.read(path, ifNoneMatch: ifNoneMatch);
+  }
+
+  void release() {
+    final g = gate;
+    gate = null;
+    if (g != null && !g.isCompleted) {
+      g.complete();
+    }
   }
 }
 
@@ -138,8 +150,9 @@ void main() {
     expect(tester.element(contentField), same(fieldElement));
     expect(focusNode.hasFocus, isTrue);
 
+    await pumpUntil(() => store.enteredSeen);
     await tester.runAsync(() async {
-      store.gate?.complete();
+      store.release();
       final deadline = DateTime.now().add(const Duration(seconds: 10));
       while (state.sync.syncing && DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));

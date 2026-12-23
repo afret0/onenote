@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 // ignore: implementation_imports
@@ -214,5 +215,35 @@ void main() {
     await state.lockApp();
     await cold.lockApp();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('同步刷新落在打字中不冲掉半截标题', (tester) async {
+    wide(tester);
+    final (state, db, note) = await seed(tester);
+    await tester.runAsync(() => state.openNote(note.id));
+    await tester.pumpWidget(noteApp(state, note));
+    await tester.pumpAndSettle();
+
+    final gate = Completer<Note?>();
+    state.debugNoteRead = (id) => gate.future;
+    await tester.runAsync(() => state.refresh());
+    await tester.pump();
+    state.debugNoteRead = null;
+
+    await openTitleEditor(tester);
+    await tester.enterText(titleField, 'docker 安装半截');
+    await tester.pump();
+
+    gate.complete(
+        (await db.findNote(note.id))!.copyWith(title: '远端合并标题', updateAt: note.updateAt + 5000));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(titleField);
+    expect(field.controller!.text, 'docker 安装半截');
+    expect(find.text('docker 安装半截'), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect((await db.getNote(note.id)).title, 'docker 安装半截');
   });
 }

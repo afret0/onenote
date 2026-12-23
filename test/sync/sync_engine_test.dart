@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/attachment_store.dart';
 import 'package:onenote/sync/sync_engine.dart';
 import 'package:onenote/sync/sync_manifest.dart';
+import 'package:onenote/sync/remote_store.dart';
 
 import 'fake_remote_store.dart';
 
@@ -23,6 +25,24 @@ class _Device {
     engine.dispose();
     await db.close();
     attachDir?.deleteSync(recursive: true);
+  }
+}
+
+class _GatedStore extends FakeRemoteStore {
+  Completer<void>? gate;
+  int manifestReads = 0;
+
+  @override
+  Future<RemoteReadResult> read(String path, {String? ifNoneMatch}) async {
+    if (path == SyncEngine.manifestFile) {
+      manifestReads++;
+      final g = gate;
+      gate = null;
+      if (g != null) {
+        await g.future;
+      }
+    }
+    return super.read(path, ifNoneMatch: ifNoneMatch);
   }
 }
 
@@ -368,5 +388,74 @@ void main() {
     expect((await a.db.listNotebooks()).single.name, 'rename-A');
     await b.engine.requestSync('pull-final');
     expect((await b.db.listNotebooks()).single.name, 'rename-A');
+  });
+
+  test('同步进行中的多次写请求合并为一次补跑而非逐次排队', () async {
+    final db = AppDb(NativeDatabase.memory(), clock: () => now);
+    final store = _GatedStore();
+    final engine = SyncEngine(db, storeOverride: store);
+    await engine.init();
+    final notebook = await db.createNotebook('work');
+    await db.createNote(notebook.id, title: 't', content: 'c');
+
+    final gate = Completer<void>();
+    store.gate = gate;
+    final first = engine.requestSync('afterWrite:saveNote');
+    await Future<void>.delayed(Duration.zero);
+    expect(store.manifestReads, 1);
+    final others = [
+      for (var i = 0; i < 4; i++) engine.requestSync('afterWrite:saveNote'),
+    ];
+    gate.complete();
+    await Future.wait([first, ...others]);
+    expect(store.manifestReads, 2);
+    engine.dispose();
+    await db.close();
+  });
+
+  test('同步失败进入退避期写操作不再发起同步, 手动与成功后恢复', () async {
+    final a = await newDevice('device-A');
+    final notebook = await a.db.createNotebook('work');
+    await a.db.createNote(notebook.id, title: 't', content: 'c');
+    remote.failAll = true;
+    final failed = await a.engine.requestSync('afterWrite:saveNote');
+    expect(failed.error, isNotNull);
+    expect(a.engine.inFailureBackoff, isTrue);
+
+    remote.clearLogs();
+    final skipped = await a.engine.requestSync('afterWrite:saveNote');
+    expect(skipped.ran, isFalse);
+    expect(remote.readLog, isEmpty);
+
+    final forced = await a.engine.requestSync('manual', force: true);
+    expect(forced.error, isNotNull);
+    expect(remote.readLog, isNotEmpty);
+
+    remote.failAll = false;
+    now += SyncEngine.failureBackoff.inMilliseconds + 1000;
+    final ok = await a.engine.requestSync('manual', force: true);
+    expect(ok.ok, isTrue);
+    expect(a.engine.inFailureBackoff, isFalse);
+    remote.clearLogs();
+    final after = await a.engine.requestSync('afterWrite:saveNote');
+    expect(after.ran, isTrue);
+    expect(remote.readLog, isNotEmpty);
+  });
+
+  test('写操作触发的同步跳过清理与备份维护, 轮询照跑', () async {
+    final db = AppDb(NativeDatabase.memory(), clock: () => now);
+    final engine = SyncEngine(db, storeOverride: remote);
+    var maintenance = 0;
+    engine.onMaintenance = () async => maintenance++;
+    await engine.init();
+    final notebook = await db.createNotebook('work');
+    await db.createNote(notebook.id, title: 't', content: 'c');
+
+    await engine.requestSync('afterWrite:saveNote');
+    expect(maintenance, 0);
+    await engine.requestSync('poll', force: true);
+    expect(maintenance, 1);
+    engine.dispose();
+    await db.close();
   });
 }

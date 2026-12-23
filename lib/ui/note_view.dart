@@ -74,6 +74,7 @@ class NoteViewState extends State<NoteView> {
   bool _editing = false;
   bool _saving = false;
   int _saveSeq = 0;
+  int _loadSeq = 0;
   bool _titleEditing = false;
   String _titleOriginal = '';
   bool _dirty = false;
@@ -242,8 +243,9 @@ class NoteViewState extends State<NoteView> {
   }
 
   Future<void> _load({bool jumpToFirstMatch = true}) async {
+    final seq = ++_loadSeq;
     final note = await state.noteForView(widget.noteId);
-    if (!mounted || note == null) {
+    if (!mounted || note == null || seq != _loadSeq) {
       return;
     }
     final noKey = ContentCipher.isEncrypted(note.content) &&
@@ -251,8 +253,10 @@ class NoteViewState extends State<NoteView> {
     setState(() {
       _note = note;
       _contentNoKey = noKey;
-      _titleController.text = note.title;
-      _contentController.text = noKey ? '' : note.content;
+      if (!_editing && !_titleEditing && !_dirty) {
+        _titleController.text = note.title;
+        _contentController.text = noKey ? '' : note.content;
+      }
     });
     if (jumpToFirstMatch) {
       _scheduleFirstMatch();
@@ -440,6 +444,9 @@ class NoteViewState extends State<NoteView> {
   Future<void> _reloadNote() async {
     final fresh = await state.noteForView(widget.noteId);
     if (!mounted || fresh == null) {
+      return;
+    }
+    if (_editing || _titleEditing || _dirty || _saving) {
       return;
     }
     final noKey = ContentCipher.isEncrypted(fresh.content) &&
@@ -1956,8 +1963,12 @@ class NoteViewState extends State<NoteView> {
             ],
           ),
         ),
-        if (state.sync.conflictIds.contains(widget.noteId))
-          _conflictBanner(t),
+        SizedBox(
+          width: double.infinity,
+          child: state.sync.conflictIds.contains(widget.noteId)
+              ? _conflictBanner(t)
+              : null,
+        ),
         Expanded(
           child: _editing
               ? _editorArea()

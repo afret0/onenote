@@ -72,8 +72,15 @@ class SyncEngine extends ChangeNotifier {
   String? _storeFingerprint;
   Timer? _pollTimer;
   Future<SyncOutcome>? _inFlight;
+  Future<SyncOutcome>? _followUp;
+  bool _followUpRequested = false;
+  int _backoffUntilMs = 0;
   bool _disposed = false;
   _CycleStats _stats = _CycleStats();
+
+  static const Duration failureBackoff = Duration(seconds: 30);
+
+  bool get inFailureBackoff => db.clock() < _backoffUntilMs;
 
   Future<void> init() async {
     conflictIds = await db.conflictNoteIds();
@@ -351,7 +358,7 @@ class SyncEngine extends ChangeNotifier {
     if (pollMinutes > 0) {
       _pollTimer = Timer.periodic(Duration(minutes: pollMinutes), (_) {
         developer.log('hit, 定时轮询触发同步, pollMinutes: $pollMinutes');
-        requestSync('poll');
+        requestSync('poll', force: true);
       });
       developer.log('done, 定时轮询已启动, pollMinutes: $pollMinutes');
     } else {
@@ -379,26 +386,59 @@ class SyncEngine extends ChangeNotifier {
     return values.join('|');
   }
 
-  Future<SyncOutcome> requestSync(String reason) async {
+  Future<SyncOutcome> requestSync(String reason, {bool force = false}) {
     if (_disposed) {
-      return const SyncOutcome(ran: false);
+      return Future.value(const SyncOutcome(ran: false));
     }
-    while (_inFlight != null) {
-      developer.log('hit, 同步进行中等待完成后合并执行, reason: $reason');
-      await _inFlight;
-      if (_disposed) {
-        return const SyncOutcome(ran: false);
-      }
+    if (!force && inFailureBackoff) {
+      developer.log(
+          'skip, 同步失败退避期内写操作只落本地不发起同步, reason: $reason, remainingMs: ${_backoffUntilMs - db.clock()}');
+      return Future.value(const SyncOutcome(ran: false));
     }
+    if (_inFlight != null) {
+      developer.log('hit, 同步进行中合并为一次补跑, reason: $reason');
+      _followUpRequested = true;
+      return _followUp ??= _runFollowUp();
+    }
+    return _startRound(reason);
+  }
+
+  Future<SyncOutcome> _startRound(String reason) {
     final future = _run(reason);
     _inFlight = future;
-    try {
-      return await future;
-    } finally {
+    unawaited(future.whenComplete(() {
       if (identical(_inFlight, future)) {
         _inFlight = null;
       }
+    }));
+    return future;
+  }
+
+  Future<SyncOutcome> _runFollowUp() async {
+    while (_inFlight != null) {
+      try {
+        await _inFlight;
+      } catch (_) {
+        // 本轮结果由 outcome 携带, 等待方只需它结束
+      }
+      if (_disposed) {
+        _followUp = null;
+        _followUpRequested = false;
+        return const SyncOutcome(ran: false);
+      }
     }
+    _followUp = null;
+    final requested = _followUpRequested;
+    _followUpRequested = false;
+    if (!requested || _disposed) {
+      return const SyncOutcome(ran: false);
+    }
+    if (inFailureBackoff) {
+      developer.log(
+          'skip, 补跑落入失败退避期取消, remainingMs: ${_backoffUntilMs - db.clock()}');
+      return const SyncOutcome(ran: false);
+    }
+    return _startRound('coalesced');
   }
 
   void _ensureAlive() {
@@ -439,19 +479,22 @@ class SyncEngine extends ChangeNotifier {
       _stats = _CycleStats();
       _safeNotify();
       developer.log('recv, 同步开始, reason: $reason, remote: ${store.describe}');
-      await db.purgeExpired();
-      final attachments = _attachments();
-      if (attachments != null) {
-        await attachments.purgeUnreferenced(await db.allAttachmentRefs());
+      if (!reason.startsWith('afterWrite:')) {
+        await db.purgeExpired();
+        final attachments = _attachments();
+        if (attachments != null) {
+          await attachments.purgeUnreferenced(await db.allAttachmentRefs());
+        }
+        final maintenance = onMaintenance;
+        if (maintenance != null) {
+          await maintenance();
+        }
+        _ensureAlive();
       }
-      final maintenance = onMaintenance;
-      if (maintenance != null) {
-        await maintenance();
-      }
-      _ensureAlive();
       await _syncOnce(store);
       _ensureAlive();
       lastSyncAt = db.clock();
+      _backoffUntilMs = 0;
       await db.setSetting(AppDb.syncLastAtKey, '$lastSyncAt');
       outcome = SyncOutcome(
         ran: true,
@@ -469,8 +512,10 @@ class SyncEngine extends ChangeNotifier {
       outcome = const SyncOutcome(ran: false);
     } catch (err) {
       lastError = '$err';
+      _backoffUntilMs = db.clock() + failureBackoff.inMilliseconds;
       outcome = SyncOutcome(ran: true, error: '$err');
-      developer.log('fail, 同步失败本地数据保持不动, reason: $reason, err: $err');
+      developer.log(
+          'fail, 同步失败本地数据保持不动进入退避, reason: $reason, backoffMs: ${failureBackoff.inMilliseconds}, err: $err');
       AppLog.write('fail, 同步失败本地数据保持不动, reason: $reason, err: $err');
     } finally {
       if (started) {

@@ -354,7 +354,7 @@ class AppState extends ChangeNotifier {
     }
     await sync.init();
     initialized = true;
-    unawaited(sync.requestSync('startup').then(_applyOutcome));
+    unawaited(sync.requestSync('startup', force: true).then(_applyOutcome));
   }
 
   bool initialized = false;
@@ -791,8 +791,11 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  @visibleForTesting
+  Future<Note?> Function(String noteId)? debugNoteRead;
+
   Future<Note?> noteForView(String noteId) async {
-    final note = await db.findNote(noteId);
+    final note = await (debugNoteRead?.call(noteId) ?? db.findNote(noteId));
     if (note == null) {
       return null;
     }
@@ -1405,7 +1408,7 @@ class AppState extends ChangeNotifier {
   static const Duration editSyncBudget = Duration(seconds: 3);
 
   Future<SyncOutcome> syncNow(String reason, {Duration? budget}) async {
-    final future = sync.requestSync(reason);
+    final future = sync.requestSync(reason, force: reason == 'manual');
     if (budget == null) {
       final outcome = await future;
       await _applyOutcome(outcome);
