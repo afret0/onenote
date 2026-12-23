@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
+import 'md_collapse.dart';
 import 'pdf_collapse.dart';
 import 'theme.dart';
 
 const assetResizeMinWidth = 320.0;
+
+enum AssetCollapseKind { pdf, md }
 
 typedef ResizableAssetBuilder = Widget Function(
     BuildContext context, double? width);
@@ -32,12 +35,14 @@ class ResizableAssetBox extends StatefulWidget {
     required this.builder,
     this.onResize,
     this.hideHandleWhenCollapsed = false,
+    this.collapseKind = AssetCollapseKind.pdf,
   });
 
   final String assetId;
   final ResizableAssetBuilder builder;
   final void Function(double width)? onResize;
   final bool hideHandleWhenCollapsed;
+  final AssetCollapseKind collapseKind;
 
   @override
   State<ResizableAssetBox> createState() => _ResizableAssetBoxState();
@@ -151,7 +156,9 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
       final lo = avail < assetResizeMinWidth ? avail : assetResizeMinWidth;
       final width = fixed?.clamp(lo, avail);
       final collapsed = widget.hideHandleWhenCollapsed &&
-          pdfCollapsedOf(context, widget.assetId);
+          (widget.collapseKind == AssetCollapseKind.md
+              ? mdCollapsedOf(context, widget.assetId)
+              : pdfCollapsedOf(context, widget.assetId));
       final content = widget.builder(context, collapsed ? null : width);
       final narrow = MediaQuery.sizeOf(context).width < 900;
       if (onResize == null || collapsed || narrow) {

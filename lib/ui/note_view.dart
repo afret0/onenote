@@ -1611,12 +1611,15 @@ class NoteViewState extends State<NoteView> {
     final label =
         attachmentRefLabelAt(_note?.content ?? '', id, ordinal);
     final isPdf = label != null && isPdfLinkText(label);
-    final collapsed = state.pdfCollapsed[id] ?? true;
+    final isMd = label != null && isMarkdownLinkText(label);
+    final collapsed = isMd
+        ? state.mdCollapsed[id] ?? true
+        : state.pdfCollapsed[id] ?? true;
     final value = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
       items: [
-        if (isPdf)
+        if (isPdf || isMd)
           PopupMenuItem(
               value: 'collapse', child: Text(collapsed ? '展开' : '收起')),
         const PopupMenuItem(value: 'save', child: Text('另存为')),
@@ -1631,7 +1634,11 @@ class NoteViewState extends State<NoteView> {
       return;
     }
     if (value == 'collapse') {
-      await state.setPdfCollapsed(id, !collapsed);
+      if (isMd) {
+        await state.setMdCollapsed(id, !collapsed);
+      } else {
+        await state.setPdfCollapsed(id, !collapsed);
+      }
       return;
     }
     final message = await _attachmentAction(value, id, ordinal);
@@ -1688,7 +1695,7 @@ class NoteViewState extends State<NoteView> {
       return '已另存为 $path';
     }
     if (action == 'copy') {
-      if (!isPdfLinkText(name)) {
+      if (!isPdfLinkText(name) && !isMarkdownLinkText(name)) {
         await Pasteboard.writeImage(bytes);
         return '图片已复制';
       }
@@ -2050,6 +2057,7 @@ class NoteViewState extends State<NoteView> {
                                   assetWidths: state.assetWidths,
                                   onAssetResize: state.setAssetWidth,
                                   pdfCollapsed: state.pdfCollapsed,
+                                  mdCollapsed: state.mdCollapsed,
                                   attachments:
                                       state.attachmentsFor(widget.noteId),
                                   onAttachmentLink: _openAttachment,

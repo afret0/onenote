@@ -8,6 +8,11 @@ final RegExp _assetRefSource = RegExp(
 
 bool isPdfLinkText(String text) => text.toLowerCase().endsWith('.pdf');
 
+bool isMarkdownLinkText(String text) {
+  final lower = text.toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.markdown');
+}
+
 int _renderedRefCount(List<md.Node> nodes, String id) {
   var count = 0;
   for (final node in nodes) {
