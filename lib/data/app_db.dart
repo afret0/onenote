@@ -884,6 +884,48 @@ class AppDb extends _$AppDb {
         'done, 笔记已移动, noteId: $id, notebookId: ${note.notebookId}, from: $index, to: $target');
   }
 
+  Future<void> reorderNote(String id, int newIndex) async {
+    final note = await getNote(id);
+    final rows = await listNotes(notebookId: note.notebookId);
+    final index = rows.indexWhere((n) => n.id == id);
+    if (index < 0) {
+      developer.log('skip, 笔记不在列表中无法排序, noteId: $id');
+      return;
+    }
+    final target = newIndex.clamp(0, rows.length - 1);
+    if (target == index) {
+      developer.log(
+          'skip, 笔记排序位置未变, noteId: $id, index: $index, newIndex: $newIndex');
+      return;
+    }
+    final ordered = [...rows];
+    final moved = ordered.removeAt(index);
+    ordered.insert(target, moved);
+    final backfill = rows.any((n) => n.sortKey == null);
+    final trashed = backfill
+        ? await (select(notes)
+              ..where((t) =>
+                  t.notebookId.equals(note.notebookId) &
+                  t.deletedAt.isNotNull())
+              ..orderBy([(t) => OrderingTerm.desc(t.deletedAt)]))
+            .get()
+        : const <Note>[];
+    await transaction(() async {
+      for (var i = 0; i < ordered.length; i++) {
+        if (ordered[i].sortKey != i) {
+          await (update(notes)..where((t) => t.id.equals(ordered[i].id)))
+              .write(NotesCompanion(sortKey: Value(i)));
+        }
+      }
+      for (var i = 0; i < trashed.length; i++) {
+        await (update(notes)..where((t) => t.id.equals(trashed[i].id)))
+            .write(NotesCompanion(sortKey: Value(rows.length + i)));
+      }
+    });
+    developer.log(
+        'done, 笔记已拖动排序, noteId: $id, notebookId: ${note.notebookId}, from: $index, to: $target, backfill: $backfill');
+  }
+
   Future<void> assignNotesToNotebook(List<String> ids, String notebookId) async {
     if (ids.isEmpty) {
       return;

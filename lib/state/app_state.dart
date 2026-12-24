@@ -1051,6 +1051,18 @@ class AppState extends ChangeNotifier {
     _pushAfterWrite('moveNote');
   }
 
+  Future<void> reorderNote(String id, int newIndex) async {
+    await db.reorderNote(id, newIndex);
+    await refresh();
+    _pushAfterWrite('reorderNote');
+  }
+
+  Future<void> pinNoteToTop(String id) async {
+    await db.reorderNote(id, 0);
+    await refresh();
+    _pushAfterWrite('pinNoteToTop');
+  }
+
   Future<int> moveNotesToNotebook(List<String> noteIds, String notebookId) async {
     if (!notebooks.any((n) => n.id == notebookId)) {
       developer.log('skip, 目标笔记本不存在拦截移动归属, notebookId: $notebookId');

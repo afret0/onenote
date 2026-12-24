@@ -1,6 +1,7 @@
 import 'dart:developer' as developer;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -74,6 +75,8 @@ class _HomePageState extends State<HomePage> {
   int _searchSeq = 0;
   bool _refreshingHits = false;
   bool _creatingNote = false;
+  String? _reorderDragNoteId;
+  _ReorderTouch? _reorderTouch;
   ForegroundWait? _clipNoticeWait;
 
   AppState get state => widget.state;
@@ -372,6 +375,10 @@ class _HomePageState extends State<HomePage> {
                 index < state.notes.length - 1,
             child: const Text('下移')),
         PopupMenuItem(
+            value: 'pin',
+            enabled: !locked && canReorder && index > 0,
+            child: const Text('置顶')),
+        PopupMenuItem(
             value: 'history',
             enabled: !locked,
             child: const Text('版本历史')),
@@ -405,6 +412,8 @@ class _HomePageState extends State<HomePage> {
       await state.moveNote(note.id, -1);
     } else if (value == 'down') {
       await state.moveNote(note.id, 1);
+    } else if (value == 'pin') {
+      await state.pinNoteToTop(note.id);
     } else if (value == 'history') {
       await showNoteHistory(context, state: state, noteId: note.id);
     } else if (value == 'format') {
@@ -1312,78 +1321,170 @@ class _HomePageState extends State<HomePage> {
                 )
               : searching
                   ? _searchList(list, dense: dense)
-                  : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, 96),
-                  itemCount: list.length + (isTrash ? 0 : 1),
-                  separatorBuilder: (_, _) => const SizedBox(height: spaceSm),
-                  itemBuilder: (context, index) {
-                    if (index == list.length) {
-                      return Tooltip(
-                        message: '新建笔记',
-                        child: OutlinedButton(
-                        onPressed: _newNote,
-                        style: ButtonStyle(
-                          mouseCursor: const WidgetStatePropertyAll(
-                            SystemMouseCursors.click,
-                          ),
-                          foregroundColor: WidgetStatePropertyAll(
-                            t.accentText,
-                          ),
-                          overlayColor: WidgetStatePropertyAll(t.accentSoft),
-                          side: WidgetStatePropertyAll(
-                            BorderSide(color: t.hairline),
-                          ),
-                          minimumSize: const WidgetStatePropertyAll(
-                            Size(0, 44),
-                          ),
-                          shape: WidgetStatePropertyAll(
-                            RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(radiusMd),
-                            ),
-                          ),
-                        ),
-                        child: const Icon(Icons.add, size: 18),
-                        ),
-                      );
-                    }
-                    final note = list[index];
-                    if (isTrash) {
-                      return _trashCard(note);
-                    }
-                    return NoteCard(
-                      note: note,
-                      conflicted: state.sync.conflictIds.contains(note.id),
-                      locked: state.isNoteLocked(note.id),
-                      tintColor: Color(noteAccents?[note.id] ??
-                          state.notebookColor(note.notebookId)),
-                      highlight: searching
-                          ? _searchController.text.trim()
-                          : null,
-                      selected: dense && note.id == state.openNoteId,
+                  : _notesList(list,
                       dense: dense,
-                      recessed: dense && state.openNoteId != null,
-                      onTap: () async {
-                        if (searching) {
-                          await _openHit(note);
-                          return;
-                        }
-                        if (state.isNoteLocked(note.id)) {
-                          final ok =
-                              await unlockNoteDialog(context, state, note.id);
-                          if (!ok || !mounted) {
-                            return;
-                          }
-                        }
-                        await state.openNote(note.id);
-                      },
-                      onContext: (position) => _noteContext(note, position,
-                          canReorder:
-                              state.scope.kind == NoteScopeKind.notebook),
-                    );
-                  },
-                ),
+                      isTrash: isTrash,
+                      noteAccents: noteAccents),
         ),
       ],
+    );
+  }
+
+  Widget _notesList(List<Note> list,
+      {required bool dense,
+      required bool isTrash,
+      Map<String, int>? noteAccents}) {
+    final t = inkOf(context);
+    final canReorder =
+        !isTrash && state.scope.kind == NoteScopeKind.notebook;
+    Widget card(int index) {
+      final note = list[index];
+      if (isTrash) {
+        return _trashCard(note);
+      }
+      final locked = state.isNoteLocked(note.id);
+      return NoteCard(
+        note: note,
+        conflicted: state.sync.conflictIds.contains(note.id),
+        locked: locked,
+        tintColor: Color(
+            noteAccents?[note.id] ?? state.notebookColor(note.notebookId)),
+        selected: dense && note.id == state.openNoteId,
+        dense: dense,
+        recessed: dense && state.openNoteId != null,
+        suppressLongPress: canReorder && !locked,
+        onTap: () async {
+          if (state.isNoteLocked(note.id)) {
+            final ok = await unlockNoteDialog(context, state, note.id);
+            if (!ok || !mounted) {
+              return;
+            }
+          }
+          await state.openNote(note.id);
+        },
+        onContext: (position) => _noteContext(note, position,
+            canReorder: state.scope.kind == NoteScopeKind.notebook),
+      );
+    }
+
+    final footer = Tooltip(
+      message: '新建笔记',
+      child: OutlinedButton(
+        onPressed: _newNote,
+        style: ButtonStyle(
+          mouseCursor: const WidgetStatePropertyAll(
+            SystemMouseCursors.click,
+          ),
+          foregroundColor: WidgetStatePropertyAll(
+            t.accentText,
+          ),
+          overlayColor: WidgetStatePropertyAll(t.accentSoft),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: t.hairline),
+          ),
+          minimumSize: const WidgetStatePropertyAll(
+            Size(0, 44),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(radiusMd),
+            ),
+          ),
+        ),
+        child: const Icon(Icons.add, size: 18),
+      ),
+    );
+    if (!canReorder) {
+      return ListView.separated(
+        padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, 96),
+        itemCount: list.length + (isTrash ? 0 : 1),
+        separatorBuilder: (_, _) => const SizedBox(height: spaceSm),
+        itemBuilder: (context, index) =>
+            index == list.length ? footer : card(index),
+      );
+    }
+    final delayedDrag = switch (defaultTargetPlatform) {
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.fuchsia =>
+        true,
+      _ => false,
+    };
+    final reorderList = ReorderableListView.builder(
+      padding: const EdgeInsets.fromLTRB(spaceMd, 0, spaceMd, 96),
+      buildDefaultDragHandles: false,
+      itemCount: list.length,
+      footer: footer,
+      onReorderStart: (index) {
+        _reorderDragNoteId = list[index].id;
+      },
+      onReorderEnd: (_) {
+        _reorderDragNoteId = null;
+        _reorderTouch = null;
+      },
+      onReorderItem: (oldIndex, newIndex) {
+        if (oldIndex < 0 || oldIndex >= list.length || newIndex == oldIndex) {
+          return;
+        }
+        state.reorderNote(list[oldIndex].id, newIndex);
+      },
+      itemBuilder: (context, index) {
+        final note = list[index];
+        final key = ValueKey('noteReorder:${note.id}');
+        final child = Padding(
+          padding: const EdgeInsets.only(bottom: spaceSm),
+          child: card(index),
+        );
+        if (state.isNoteLocked(note.id)) {
+          return KeyedSubtree(key: key, child: child);
+        }
+        return delayedDrag
+            ? ReorderableDelayedDragStartListener(
+                key: key, index: index, child: child)
+            : ReorderableDragStartListener(
+                key: key, index: index, child: child);
+      },
+    );
+    if (!delayedDrag) {
+      return reorderList;
+    }
+    return Listener(
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.touch) {
+          _reorderTouch = _ReorderTouch(event.pointer, event.position);
+        }
+      },
+      onPointerMove: (event) {
+        final touch = _reorderTouch;
+        if (touch != null && touch.pointer == event.pointer) {
+          touch.maxDistance = math.max(
+              touch.maxDistance, (event.position - touch.origin).distance);
+        }
+      },
+      onPointerUp: (event) {
+        final touch = _reorderTouch;
+        final noteId = _reorderDragNoteId;
+        _reorderTouch = null;
+        if (touch == null ||
+            touch.pointer != event.pointer ||
+            noteId == null ||
+            touch.maxDistance >= kTouchSlop) {
+          return;
+        }
+        for (final note in state.notes) {
+          if (note.id == noteId) {
+            _noteContext(note, event.position, canReorder: true);
+            break;
+          }
+        }
+      },
+      onPointerCancel: (event) {
+        if (_reorderTouch?.pointer == event.pointer) {
+          _reorderTouch = null;
+          _reorderDragNoteId = null;
+        }
+      },
+      child: reorderList,
     );
   }
 
@@ -1542,6 +1643,14 @@ class _HomePageState extends State<HomePage> {
       ),
     );
   }
+}
+
+class _ReorderTouch {
+  _ReorderTouch(this.pointer, this.origin);
+
+  final int pointer;
+  final Offset origin;
+  var maxDistance = 0.0;
 }
 
 class _SearchEntry {

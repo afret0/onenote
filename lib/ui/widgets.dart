@@ -254,6 +254,7 @@ class NoteCard extends StatelessWidget {
     this.recessed = false,
     this.conflicted = false,
     this.locked = false,
+    this.suppressLongPress = false,
   });
 
   final Note note;
@@ -266,13 +267,14 @@ class NoteCard extends StatelessWidget {
   final bool recessed;
   final bool conflicted;
   final bool locked;
+  final bool suppressLongPress;
 
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
     final title = note.title.trim().isEmpty ? '无标题' : note.title.trim();
     return GestureDetector(
-      onLongPressStart: onContext == null
+      onLongPressStart: onContext == null || suppressLongPress
           ? null
           : (details) => onContext!(details.globalPosition),
       child: Material(
