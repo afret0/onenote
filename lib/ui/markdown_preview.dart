@@ -64,37 +64,38 @@ class MarkdownPreviewLinkBuilder extends MarkdownElementBuilder {
     final id = match.group(1)!;
     final ordinal = refCounter?.next(id) ?? 0;
     final style = parentStyle?.merge(preferredStyle) ?? preferredStyle;
-    final span = Text.rich(
-      MarkdownLinkSpan(
-        href: href,
-        refOrdinal: ordinal,
-        cursorRef: mouseCursorRef,
-        mouseCursor: mouseCursor,
-        children: [
-          TextSpan(text: text, style: style),
-          const TextSpan(text: '\n'),
-          WidgetSpan(
-            alignment: PlaceholderAlignment.top,
-            child: MarkdownPreview(
-              store: store,
-              id: id,
-              columnWidth: columnWidth,
-              tint: tint,
-            ),
+    Widget spanFor(double? width) => Text.rich(
+          MarkdownLinkSpan(
+            href: href,
+            refOrdinal: ordinal,
+            cursorRef: mouseCursorRef,
+            mouseCursor: mouseCursor,
+            children: [
+              TextSpan(text: text, style: style),
+              const TextSpan(text: '\n'),
+              WidgetSpan(
+                alignment: PlaceholderAlignment.top,
+                child: MarkdownPreview(
+                  store: store,
+                  id: id,
+                  columnWidth: width ?? columnWidth,
+                  tint: tint,
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        );
     if (onResize == null) {
-      return span;
+      return spanFor(null);
     }
     return ResizableAssetBox(
       assetId: id,
       onResize: (w) => onResize!(id, w),
       hideHandleWhenCollapsed: true,
       collapseKind: AssetCollapseKind.md,
-      builder: (context, width) =>
-          width == null ? span : SizedBox(width: width, child: span),
+      builder: (context, width) => width == null
+          ? spanFor(null)
+          : SizedBox(width: width, child: spanFor(width)),
     );
   }
 }

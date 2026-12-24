@@ -24,13 +24,14 @@ import '../state/app_state.dart';
 import '../window_setup.dart';
 import 'conflict_panel.dart';
 import 'note_autosave.dart';
+import 'note_column_grip.dart';
 import 'note_toc.dart';
 import 'password_prompts.dart';
 import 'richtext_blocks.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const _noteColumnWidth = 760.0;
+const _richtextDefaultColumnWidth = 760.0;
 const _tocColumnMinWidth = 600.0;
 const _revealOffset = 96.0;
 const _navPosSettingKey = 'searchNavPos';
@@ -68,6 +69,8 @@ class RichTextNoteView extends StatefulWidget {
 }
 
 class RichTextNoteViewState extends State<RichTextNoteView> {
+  double get _noteColumnWidth =>
+      state.noteColumnWidth ?? _richtextDefaultColumnWidth;
   Note? _note;
   EditorState? _editorState;
   EditorScrollController? _editorScroll;
@@ -1261,7 +1264,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
                     child: Center(
                       child: ConstrainedBox(
                         constraints:
-                            const BoxConstraints(maxWidth: _noteColumnWidth),
+                            BoxConstraints(maxWidth: _noteColumnWidth),
                         child: Actions(
                           actions: {
                             PasteTextIntent: CallbackAction<PasteTextIntent>(
@@ -1289,6 +1292,15 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
                       right: spaceMd,
                       bottom: spaceLg,
                       child: _scrollTopButton(t),
+                    ),
+                  if (isWideWindow && !_contentNoKey)
+                    Positioned.fill(
+                      child: NoteColumnGrip(
+                        width: _noteColumnWidth,
+                        minWidth: AppState.noteColumnMinWidth,
+                        onWidth: state.updateNoteColumnWidth,
+                        onEnd: state.persistNoteColumnWidth,
+                      ),
                     ),
                 ],
               );

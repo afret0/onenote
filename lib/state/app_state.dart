@@ -26,6 +26,7 @@ import '../richtext/markdown_codec.dart';
 import '../sync/diff3.dart';
 import '../sync/remote_store.dart';
 import '../sync/sync_engine.dart';
+import '../ui/theme.dart' show noteTextColumnWidth;
 import '../window_setup.dart' show isDesktopWindow;
 import 'content_vault.dart';
 import 'lock_attempts.dart';
@@ -81,6 +82,9 @@ class AppState extends ChangeNotifier {
   static const noteFontSizeMin = 14.0;
   static const noteFontSizeMax = 24.0;
   static const noteFontSizeDefault = 18.0;
+  static const noteColumnMinWidth = 320.0;
+  static const noteColumnMaxWidth = 2000.0;
+  static const noteColumnDefaultWidth = noteTextColumnWidth;
   static const narrowStartupNote = 'note';
   static const narrowStartupList = 'list';
   static const themeModeSystem = 'system';
@@ -144,6 +148,7 @@ class AppState extends ChangeNotifier {
   String uiFont = uiFontMiSans;
   double fontScale = fontScaleDefault;
   double noteFontSize = noteFontSizeDefault;
+  double? noteColumnWidth;
   bool clipEnabled = false;
   int clipPort = clipPortDefault;
   String clipToken = '';
@@ -277,6 +282,11 @@ class AppState extends ChangeNotifier {
         fontScaleDefault, fontScaleMin, fontScaleMax);
     noteFontSize = _loadedDouble(await db.getSetting(AppDb.noteFontSizeKey),
         noteFontSizeDefault, noteFontSizeMin, noteFontSizeMax);
+    final savedColumnWidth = await db.getSetting(AppDb.noteColumnWidthKey);
+    if (savedColumnWidth != null) {
+      noteColumnWidth = _loadedDouble(savedColumnWidth,
+          noteColumnDefaultWidth, noteColumnMinWidth, noteColumnMaxWidth);
+    }
     final savedStartup = await db.getSetting(AppDb.narrowStartupKey);
     if (savedStartup == narrowStartupNote ||
         savedStartup == narrowStartupList) {
@@ -1921,6 +1931,25 @@ class AppState extends ChangeNotifier {
     }
     listWidth = next;
     notifyListeners();
+  }
+
+  void updateNoteColumnWidth(double width) {
+    final next =
+        width.clamp(noteColumnMinWidth, noteColumnMaxWidth).toDouble();
+    if (next == noteColumnWidth) {
+      return;
+    }
+    noteColumnWidth = next;
+    notifyListeners();
+  }
+
+  Future<void> persistNoteColumnWidth() async {
+    final w = noteColumnWidth;
+    if (w == null) {
+      return;
+    }
+    await db.setSetting(AppDb.noteColumnWidthKey, w.round().toString());
+    developer.log('done, 笔记列宽已持久化, width: ${w.round()}');
   }
 
   bool _isRegisteredLocalFont(String? font) =>

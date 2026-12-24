@@ -29,6 +29,7 @@ import 'conflict_panel.dart';
 import 'dialogs.dart';
 import 'markdown_view.dart';
 import 'note_autosave.dart';
+import 'note_column_grip.dart';
 import 'note_toc.dart';
 import 'password_prompts.dart';
 import 'richtext_note_view.dart';
@@ -36,7 +37,6 @@ import '../window_setup.dart' show isDesktopWindow;
 import 'theme.dart';
 import 'widgets.dart';
 
-const _noteColumnWidth = noteTextColumnWidth;
 const _tocColumnMinWidth = 600.0;
 const _noteHeaderActionHeight = 40.0;
 const _navPosSettingKey = 'searchNavPos';
@@ -70,6 +70,9 @@ class NoteView extends StatefulWidget {
 }
 
 class NoteViewState extends State<NoteView> {
+  double get _noteColumnWidth =>
+      state.noteColumnWidth ?? noteTextColumnWidth;
+
   Note? _note;
   bool _editing = false;
   bool _saving = false;
@@ -1762,7 +1765,7 @@ class NoteViewState extends State<NoteView> {
               const EdgeInsets.fromLTRB(spaceLg, spaceLg, spaceLg, spaceLg),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: _noteColumnWidth),
+              constraints: BoxConstraints(maxWidth: _noteColumnWidth),
               child: _metaRow(
                 _note!,
                 Padding(
@@ -2025,7 +2028,7 @@ class NoteViewState extends State<NoteView> {
                             children: [
                               Center(
                                 child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
+                                  constraints: BoxConstraints(
                                       maxWidth: _noteColumnWidth + spaceLg * 2),
                                   child: Padding(
                                     padding: const EdgeInsets.fromLTRB(
@@ -2043,7 +2046,7 @@ class NoteViewState extends State<NoteView> {
                               if (_contentNoKey)
                                 Center(
                                   child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
+                                    constraints: BoxConstraints(
                                         maxWidth:
                                             _noteColumnWidth + spaceLg * 2),
                                     child: _lockedContentCard(t),
@@ -2117,6 +2120,17 @@ class NoteViewState extends State<NoteView> {
                                   child: _tocButton(t),
                                 ),
                               ),
+                            ),
+                          ),
+                        if (isWideWindow)
+                          Positioned.fill(
+                            child: NoteColumnGrip(
+                              width: _noteColumnWidth + spaceLg * 2,
+                              minWidth:
+                                  AppState.noteColumnMinWidth + spaceLg * 2,
+                              onWidth: (w) => state
+                                  .updateNoteColumnWidth(w - spaceLg * 2),
+                              onEnd: state.persistNoteColumnWidth,
                             ),
                           ),
                       ],
@@ -2512,7 +2526,7 @@ class NoteViewState extends State<NoteView> {
       padding: const EdgeInsets.symmetric(horizontal: spaceLg),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: _noteColumnWidth),
+          constraints: BoxConstraints(maxWidth: _noteColumnWidth),
           child: child,
         ),
       ),

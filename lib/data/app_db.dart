@@ -175,6 +175,7 @@ class AppDb extends _$AppDb {
   static const searchScopeKey = 'searchScope';
   static const paneWidthSidebarKey = 'paneWidth:sidebar';
   static const paneWidthListKey = 'paneWidth:list';
+  static const noteColumnWidthKey = 'noteColumnWidth';
   static const assetWidthPrefix = 'assetWidth:';
   static const pdfCollapsedPrefix = 'pdfCollapsed:';
   static const mdCollapsedPrefix = 'mdCollapsed:';

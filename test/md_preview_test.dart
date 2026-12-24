@@ -243,6 +243,53 @@ void main() {
     expect((cardRect.left - bodyLeft).abs(), lessThan(2));
   });
 
+  testWidgets('dragging either edge widens the preview card', (tester) async {
+    final (db, state, _, mdId) = await seed(
+        tester, (id) => 'before\n\n[plan.md](onenote-asset://$id)\n\nafter');
+    tester.view.physicalSize = const Size(2400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pump();
+    await openMenu(tester, 'plan.md');
+    await tapMenu(tester, '展开');
+    await waitPreviewLoaded(tester);
+    expect(tester.getSize(preview()).width, noteTextColumnWidth);
+    expect(
+        (tester.getRect(resizeHandles().first).right -
+                tester.getRect(preview()).right)
+            .abs(),
+        lessThan(2));
+
+    Future<void> dragHandle(double dx, {bool left = false}) async {
+      final center = tester
+          .getCenter(left ? resizeHandles().last : resizeHandles().first);
+      final gesture = await tester.startGesture(center);
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await gesture.moveBy(Offset(dx / 4, 0));
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await dragHandle(200);
+    expect(tester.getSize(preview()).width, noteTextColumnWidth + 200);
+    expect(state.assetWidths[mdId], noteTextColumnWidth + 200);
+    final cardRight = tester.getRect(preview()).right;
+    final rightHandle = tester.getRect(resizeHandles().first);
+    expect((rightHandle.right - cardRight).abs(), lessThan(2));
+    await tester.runAsync(() async {
+      expect(await db.getSetting('${AppDb.assetWidthPrefix}$mdId'),
+          '${(noteTextColumnWidth + 200).round()}');
+    });
+
+    await dragHandle(-100, left: true);
+    expect(tester.getSize(preview()).width, noteTextColumnWidth + 300);
+    expect(state.assetWidths[mdId], noteTextColumnWidth + 300);
+  });
+
   testWidgets('md inside md preview stays a plain link', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
