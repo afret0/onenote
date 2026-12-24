@@ -5,7 +5,7 @@ const richtextCodeBlockType = 'code';
 const richtextImageAltKey = 'alt';
 
 Document richtextDecode(String markdown) {
-  final document = AppFlowyEditorMarkdownCodec(
+  final decoded = AppFlowyEditorMarkdownCodec(
     markdownParsers: [
       const _CodeBlockMarkdownParser(),
       const _ImageWithAltMarkdownParser(),
@@ -23,10 +23,72 @@ Document richtextDecode(String markdown) {
       const _FallbackMarkdownParser(),
     ],
   ).decode(markdown);
+  final document = Document.blank();
+  final nodes = _splitSoftBreakParagraphs(decoded.root.children.toList());
+  if (nodes.isNotEmpty) {
+    document.insert([0], nodes);
+  }
   if (document.root.children.isEmpty) {
     document.insert([0], [paragraphNode()]);
   }
   return document;
+}
+
+List<Node> _splitSoftBreakParagraphs(List<Node> nodes) {
+  final result = <Node>[];
+  for (final node in nodes) {
+    final current = node.children.isEmpty
+        ? node.copyWith()
+        : node.copyWith(
+            children: _splitSoftBreakParagraphs(node.children.toList()));
+    result.addAll(_splitParagraphOnSoftBreaks(current));
+  }
+  return result;
+}
+
+List<Node> _splitParagraphOnSoftBreaks(Node node) {
+  if (node.type != ParagraphBlockKeys.type) {
+    return [node];
+  }
+  final delta = node.delta;
+  if (delta == null || !delta.toPlainText().contains('\n')) {
+    return [node];
+  }
+  final groups = <Delta>[Delta()];
+  for (final op in delta.toList()) {
+    if (op is TextInsert && op.text.contains('\n')) {
+      final segments = op.text.split('\n');
+      for (var i = 0; i < segments.length; i++) {
+        if (i > 0) {
+          groups.add(Delta());
+        }
+        if (segments[i].isNotEmpty) {
+          groups.last.insert(segments[i], attributes: op.attributes);
+        }
+      }
+    } else {
+      groups.last.add(op);
+    }
+  }
+  final parts = groups
+      .where((g) => g.isNotEmpty && g.toPlainText().trim().isNotEmpty)
+      .toList();
+  if (parts.length <= 1) {
+    return [node];
+  }
+  final attrsSansDelta = {...node.attributes}..remove(ParagraphBlockKeys.delta);
+  final result = <Node>[];
+  for (var i = 0; i < parts.length; i++) {
+    if (i == parts.length - 1) {
+      result.add(node.copyWith(attributes: {
+        ...node.attributes,
+        ParagraphBlockKeys.delta: parts[i].toJson(),
+      }));
+    } else {
+      result.add(paragraphNode(delta: parts[i], attributes: attrsSansDelta));
+    }
+  }
+  return result;
 }
 
 String richtextEncode(Document document) => _RichtextDocumentEncoder(

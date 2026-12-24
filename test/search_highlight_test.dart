@@ -685,7 +685,8 @@ void main() {
         texts,
         containsAll(<String>[
           'outlook',
-          'afret0@outlook.com Konglingyu2745+1',
+          'afret0@outlook.com',
+          'Konglingyu2745+1',
           '163邮箱',
           'aaa',
           'gmail',

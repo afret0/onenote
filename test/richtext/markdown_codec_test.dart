@@ -22,6 +22,8 @@ const _corpus = <String>[
   '| 列一 | 列二 |\n| --- | --- |\n| a | b |',
   '上文\n\n---\n\n下文',
   '中文混排 English 123 数字与符号 §±→',
+  '第一行\n第二行\n\n第三段',
+  '上文\n\n```\na\nb\n```\n\n下文',
   '# 项目笔记\n\n简介段落。\n\n## 待办\n\n- [ ] 事项一\n- [x] 事项二\n\n## 代码\n\n```go\nfmt.Println("hi")\n```\n\n> 备注\n\n| k | v |\n| --- | --- |\n| 1 | 2 |',
 ];
 
@@ -87,6 +89,36 @@ void main() {
     final document = richtextDecode('第一段\n\n第二段');
     expect(document.root.children.length, 2);
     expect(richtextNormalize('第一段\n\n第二段'), contains('第一段\n\n第二段'));
+  });
+
+  test('单个换行解码为独立段落', () {
+    final document = richtextDecode('第一行\n第二行');
+    final paragraphs = document.root.children
+        .where((n) => n.type == ParagraphBlockKeys.type)
+        .toList();
+    expect(paragraphs.length, 2);
+    expect(paragraphs[0].delta!.toPlainText(), '第一行');
+    expect(paragraphs[1].delta!.toPlainText(), '第二行');
+  });
+
+  test('单个换行分段保留行内属性', () {
+    final document = richtextDecode('前 **粗一\n粗二** 后');
+    final paragraphs = document.root.children
+        .where((n) => n.type == ParagraphBlockKeys.type)
+        .toList();
+    expect(paragraphs.length, 2);
+    final secondOps = paragraphs[1].delta!.toList();
+    final boldOp = secondOps.first as TextInsert;
+    expect(boldOp.text, '粗二');
+    expect(boldOp.attributes?[BuiltInAttributeKey.bold], true);
+  });
+
+  test('代码块内换行不分段', () {
+    final document = richtextDecode('```\na\nb\n```');
+    final codeNodes =
+        document.root.children.where((n) => n.type == richtextCodeBlockType);
+    expect(codeNodes.length, 1);
+    expect(codeNodes.first.delta!.toPlainText(), contains('a\nb'));
   });
 
   test('遇损检测：HTML 块与内联 HTML 命中，常规 markdown 不命中', () {

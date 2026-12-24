@@ -11,6 +11,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../flutter_markdown_plus.dart';
 import '_functions_io.dart' if (dart.library.js_interop) '_functions_web.dart';
+import 'soft_break_paragraphs.dart';
 
 /// Signature for callbacks used by [MarkdownWidget] when
 /// [MarkdownWidget.selectable] is set to true and the user changes selection.
@@ -506,8 +507,8 @@ class _MarkdownWidgetState extends State<MarkdownWidget> implements MarkdownBuil
         extensionSet: extensionSet,
         encodeHtml: false,
       );
-      _cachedAst =
-          document.parseLines(const LineSplitter().convert(widget.data));
+      _cachedAst = splitSoftBreakParagraphs(
+          document.parseLines(const LineSplitter().convert(widget.data)));
       _cachedData = widget.data;
       _cachedBlockSyntaxes = widget.blockSyntaxes;
       _cachedInlineSyntaxes = widget.inlineSyntaxes;
