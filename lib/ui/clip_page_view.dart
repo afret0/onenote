@@ -24,11 +24,12 @@ bool isClipPageLinkText(String text) {
 
 class ClipPageLinkBuilder extends MarkdownElementBuilder {
   ClipPageLinkBuilder(this.store,
-      {this.onOpenExternal, this.onResize});
+      {this.onOpenExternal, this.onResize, this.widthScale = 1.0});
 
   final AttachmentStore store;
   final void Function(String id)? onOpenExternal;
   final void Function(String id, double width)? onResize;
+  final double widthScale;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -55,12 +56,14 @@ class ClipPageLinkBuilder extends MarkdownElementBuilder {
       id: id,
       name: text,
       onOpenExternal: onOpenExternal,
+      widthScale: widthScale,
     );
     if (onResize == null) {
       return embed;
     }
     return ResizableAssetBox(
       assetId: id,
+      widthScale: widthScale,
       onResize: (w) => onResize!(id, w),
       builder: (context, width) =>
           width == null ? embed : SizedBox(width: width, child: embed),
@@ -75,12 +78,14 @@ class ClipPageEmbed extends StatefulWidget {
     required this.id,
     required this.name,
     this.onOpenExternal,
+    this.widthScale = 1.0,
   });
 
   final AttachmentStore store;
   final String id;
   final String name;
   final void Function(String id)? onOpenExternal;
+  final double widthScale;
 
   @override
   State<ClipPageEmbed> createState() => _ClipPageEmbedState();
@@ -169,7 +174,8 @@ class _ClipPageEmbedState extends State<ClipPageEmbed> {
       child = WebViewWidget(controller: _controller!);
     }
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: noteTextColumnWidth),
+      constraints:
+          BoxConstraints(maxWidth: noteTextColumnWidth * widget.widthScale),
       child: Container(
         height: height,
         margin: const EdgeInsets.symmetric(vertical: spaceSm),

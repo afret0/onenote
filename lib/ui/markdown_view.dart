@@ -240,12 +240,19 @@ class _MarkdownViewState extends State<MarkdownView> {
       final imageTap = widget.onAttachmentImageTap;
       final onContext = widget.onAttachmentContext;
       final pdfTap = widget.onAttachmentPdfTap;
+      final widthScale =
+          (widget.columnWidth ?? noteTextColumnWidth) / noteTextColumnWidth;
+      final rawResize = widget.onAssetResize;
+      final void Function(String, double)? resize = rawResize == null
+          ? null
+          : (id, w) => rawResize(id, w / widthScale);
       attachmentBuilders = {
         'img': AttachmentImageBuilder(store,
             refCounter: counter,
             onTap: imageTap,
             onContext: onContext,
-            onResize: widget.onAssetResize),
+            onResize: resize,
+            widthScale: widthScale),
         'a': _ChainLinkBuilder([
           if (onContext != null && pdfTap != null)
             AttachmentLinkBuilder(
@@ -253,16 +260,19 @@ class _MarkdownViewState extends State<MarkdownView> {
                 refCounter: counter,
                 mouseCursor: linkCursor,
                 mouseCursorRef: _linkCursor,
-                onResize: widget.onAssetResize),
+                onResize: resize,
+                widthScale: widthScale),
           ClipPageLinkBuilder(store,
               onOpenExternal: widget.onAttachmentLink,
-              onResize: widget.onAssetResize),
+              onResize: resize,
+              widthScale: widthScale),
           MarkdownPreviewLinkBuilder(
               store: store,
               refCounter: counter,
               mouseCursor: linkCursor,
               mouseCursorRef: _linkCursor,
-              onResize: widget.onAssetResize,
+              onResize: resize,
+              widthScale: widthScale,
               columnWidth: widget.columnWidth,
               tint: widget.tint),
         ]),

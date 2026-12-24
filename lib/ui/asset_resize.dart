@@ -36,6 +36,7 @@ class ResizableAssetBox extends StatefulWidget {
     this.onResize,
     this.hideHandleWhenCollapsed = false,
     this.collapseKind = AssetCollapseKind.pdf,
+    this.widthScale = 1.0,
   });
 
   final String assetId;
@@ -43,6 +44,7 @@ class ResizableAssetBox extends StatefulWidget {
   final void Function(double width)? onResize;
   final bool hideHandleWhenCollapsed;
   final AssetCollapseKind collapseKind;
+  final double widthScale;
 
   @override
   State<ResizableAssetBox> createState() => _ResizableAssetBoxState();
@@ -69,7 +71,8 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
 
   void _startDrag(double avail) {
     final base = _stackKey.currentContext?.size?.width ?? avail;
-    _dragLo = base < assetResizeMinWidth ? base : assetResizeMinWidth;
+    final minW = assetResizeMinWidth * widget.widthScale;
+    _dragLo = base < minW ? base : minW;
     _dragHi = avail < _dragLo ? _dragLo : avail;
     setState(() {
       _dragging = true;
@@ -151,9 +154,13 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
     final onResize = widget.onResize;
     return LayoutBuilder(builder: (context, constraints) {
       final avail = constraints.maxWidth;
-      final stored = AssetWidthScope.maybeOf(context)?.widths[widget.assetId];
+      final storedBase =
+          AssetWidthScope.maybeOf(context)?.widths[widget.assetId];
+      final stored =
+          storedBase == null ? null : storedBase * widget.widthScale;
       final fixed = _dragWidth ?? stored;
-      final lo = avail < assetResizeMinWidth ? avail : assetResizeMinWidth;
+      final minW = assetResizeMinWidth * widget.widthScale;
+      final lo = avail < minW ? avail : minW;
       final width = fixed?.clamp(lo, avail);
       final collapsed = widget.hideHandleWhenCollapsed &&
           (widget.collapseKind == AssetCollapseKind.md

@@ -14,6 +14,7 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
     this.mouseCursor,
     this.mouseCursorRef,
     this.onResize,
+    this.widthScale = 1.0,
   });
 
   final AttachmentStore store;
@@ -21,6 +22,7 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
   final MouseCursor? mouseCursor;
   final MarkdownLinkCursor? mouseCursorRef;
   final void Function(String id, double width)? onResize;
+  final double widthScale;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -65,6 +67,7 @@ class AttachmentLinkBuilder extends MarkdownElementBuilder {
     }
     return ResizableAssetBox(
       assetId: id,
+      widthScale: widthScale,
       onResize: (w) => onResize!(id, w),
       hideHandleWhenCollapsed: true,
       builder: (context, width) =>

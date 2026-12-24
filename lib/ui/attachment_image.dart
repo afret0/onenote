@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -11,13 +12,18 @@ import 'theme.dart';
 
 class AttachmentImageBuilder extends MarkdownElementBuilder {
   AttachmentImageBuilder(this.store,
-      {this.refCounter, this.onTap, this.onContext, this.onResize});
+      {this.refCounter,
+      this.onTap,
+      this.onContext,
+      this.onResize,
+      this.widthScale = 1.0});
 
   final AttachmentStore store;
   final AttachmentRefCounter? refCounter;
   final void Function(String id, int ordinal, Uint8List bytes)? onTap;
   final void Function(String id, int ordinal, Offset position)? onContext;
   final void Function(String id, double width)? onResize;
+  final double widthScale;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -40,6 +46,7 @@ class AttachmentImageBuilder extends MarkdownElementBuilder {
       onTap: onTap,
       onContext: onContext,
       onResize: onResize,
+      widthScale: widthScale,
     );
   }
 }
@@ -53,6 +60,7 @@ class _AttachmentImage extends StatefulWidget {
     this.onTap,
     this.onContext,
     this.onResize,
+    this.widthScale = 1.0,
   });
 
   final AttachmentStore store;
@@ -62,6 +70,7 @@ class _AttachmentImage extends StatefulWidget {
   final void Function(String id, int ordinal, Uint8List bytes)? onTap;
   final void Function(String id, int ordinal, Offset position)? onContext;
   final void Function(String id, double width)? onResize;
+  final double widthScale;
 
   @override
   State<_AttachmentImage> createState() => _AttachmentImageState();
@@ -72,6 +81,8 @@ class _AttachmentImageState extends State<_AttachmentImage> {
   bool _missing = false;
   bool _hover = false;
   bool _pressed = false;
+  double? _naturalW;
+  double? _naturalH;
 
   @override
   void initState() {
@@ -88,6 +99,20 @@ class _AttachmentImageState extends State<_AttachmentImage> {
       _bytes = bytes;
       _missing = bytes == null;
     });
+    if (bytes != null) {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final w = frame.image.width.toDouble();
+      final h = frame.image.height.toDouble();
+      frame.image.dispose();
+      codec.dispose();
+      if (mounted) {
+        setState(() {
+          _naturalW = w;
+          _naturalH = h;
+        });
+      }
+    }
   }
 
   @override
@@ -97,6 +122,7 @@ class _AttachmentImageState extends State<_AttachmentImage> {
     }
     return ResizableAssetBox(
       assetId: widget.id,
+      widthScale: widget.widthScale,
       onResize: (w) => widget.onResize!(widget.id, w),
       builder: _content,
     );
@@ -136,18 +162,31 @@ class _AttachmentImageState extends State<_AttachmentImage> {
       );
     }
     final interactive = widget.onTap != null || widget.onContext != null;
+    final scale = widget.widthScale;
+    double? scaledNatural;
+    if (width == null &&
+        scale != 1.0 &&
+        _naturalW != null &&
+        _naturalH != null) {
+      var w = _naturalW!;
+      if (_naturalH! > 480) {
+        w = w * 480 / _naturalH!;
+      }
+      scaledNatural = w * scale;
+    }
+    final displayWidth = width ?? scaledNatural;
     Widget image = Padding(
       padding: const EdgeInsets.symmetric(vertical: spaceSm),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radiusMd),
-        child: width == null
+        child: displayWidth == null
             ? ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 480),
                 child:
                     Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true),
               )
             : SizedBox(
-                width: width,
+                width: displayWidth,
                 child: Image.memory(bytes,
                     fit: BoxFit.fitWidth, gaplessPlayback: true),
               ),

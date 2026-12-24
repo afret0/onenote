@@ -32,6 +32,7 @@ class MarkdownPreviewLinkBuilder extends MarkdownElementBuilder {
     this.onResize,
     this.columnWidth,
     this.tint,
+    this.widthScale = 1.0,
   });
 
   final AttachmentStore store;
@@ -41,6 +42,7 @@ class MarkdownPreviewLinkBuilder extends MarkdownElementBuilder {
   final void Function(String id, double width)? onResize;
   final double? columnWidth;
   final Color? tint;
+  final double widthScale;
 
   @override
   Widget? visitElementAfterWithContext(
@@ -90,6 +92,7 @@ class MarkdownPreviewLinkBuilder extends MarkdownElementBuilder {
     }
     return ResizableAssetBox(
       assetId: id,
+      widthScale: widthScale,
       onResize: (w) => onResize!(id, w),
       hideHandleWhenCollapsed: true,
       collapseKind: AssetCollapseKind.md,
