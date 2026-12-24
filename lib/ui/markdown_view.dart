@@ -291,7 +291,12 @@ class _MarkdownViewState extends State<MarkdownView> {
         _pointerDownMs = DateTime.now().millisecondsSinceEpoch;
       },
       onPointerUp: _onPointerUp,
-      child: KeyedSubtree(
+      child: Actions(
+        actions: {
+          CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
+              onInvoke: _onCopySelection),
+        },
+        child: KeyedSubtree(
         key: _bodyKey,
         child: MarkdownBody(
       data: content,
@@ -353,15 +358,94 @@ class _MarkdownViewState extends State<MarkdownView> {
       ),
       ),
       ),
+      ),
     );
+  }
+
+  MultiSelectableSelectionContainerDelegate? _selectionDelegate() {
+    final root = _bodyKey.currentContext;
+    if (root is! Element) {
+      return null;
+    }
+    MultiSelectableSelectionContainerDelegate? found;
+    void visit(Element el) {
+      if (found != null) {
+        return;
+      }
+      final w = el.widget;
+      if (w is SelectionContainer) {
+        final d = w.delegate;
+        if (d is MultiSelectableSelectionContainerDelegate) {
+          found = d;
+          return;
+        }
+      }
+      el.visitChildren(visit);
+    }
+
+    visit(root);
+    return found;
+  }
+
+  String? _selectedPlainText() {
+    final delegate = _selectionDelegate();
+    if (delegate == null) {
+      return null;
+    }
+    final parts = <String>[];
+    for (final selectable in delegate.selectables) {
+      final data = selectable.getSelectedContent();
+      if (data != null && data.plainText.isNotEmpty) {
+        parts.add(data.plainText);
+      }
+    }
+    return parts.isEmpty ? null : parts.join('\n');
+  }
+
+  Future<void> _copySelection() async {
+    final text = _selectedPlainText();
+    if (text == null) {
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
+  Object? _onCopySelection(CopySelectionTextIntent intent) {
+    _copySelection();
+    return null;
   }
 
   Widget _contextMenu(BuildContext context, SelectableRegionState state) {
     if (_suppressContextMenu) {
       return const SizedBox.shrink();
     }
-    return AdaptiveTextSelectionToolbar.selectableRegion(
-        selectableRegionState: state);
+    final items = state.contextMenuButtonItems.map((item) {
+      if (item.type != ContextMenuButtonType.copy) {
+        return item;
+      }
+      return ContextMenuButtonItem(
+        type: item.type,
+        label: item.label,
+        onPressed: () {
+          _copySelection();
+          switch (defaultTargetPlatform) {
+            case TargetPlatform.android:
+            case TargetPlatform.fuchsia:
+              state.clearSelection();
+            case TargetPlatform.iOS:
+              state.hideToolbar(false);
+            case TargetPlatform.linux:
+            case TargetPlatform.macOS:
+            case TargetPlatform.windows:
+              state.hideToolbar();
+          }
+        },
+      );
+    }).toList();
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors,
+      buttonItems: items,
+    );
   }
 
   void _releaseSuppress() {

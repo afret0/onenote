@@ -335,6 +335,108 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('copying across paragraphs keeps line breaks', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    NativeTransport.debugOverride = NativeTransport.testing()
+      ..invokeHandler = (call) async {
+        if (call.method == 'initialize') {
+          return {'view': (call.arguments as Map)['view']};
+        }
+        return null;
+      };
+    addTearDown(() => NativeTransport.debugOverride = null);
+    final supportDir =
+        Directory.systemTemp.createTempSync('onenote_multiline_copy');
+    addTearDown(() => supportDir.deleteSync(recursive: true));
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => supportDir.path,
+    );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('pasteboard'),
+      (call) async => null,
+    );
+    addTearDown(() => binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('pasteboard'), null));
+    SyntheticPaste.install();
+    mockClipboard('');
+
+    const content = '`registry-vpc.cn-hangzhou.aliyuncs.com`\n\n'
+        '`qygqiguo`\n\n`WOSHi010`';
+    const expected =
+        'registry-vpc.cn-hangzhou.aliyuncs.com\nqygqiguo\nWOSHi010';
+    final db = AppDb(NativeDatabase.memory());
+    final state = AppState(db);
+    addTearDown(() async {
+      state.dispose();
+      await db.close();
+    });
+
+    late Note note;
+    await tester.runAsync(() async {
+      final notebook = await db.createNotebook('work');
+      note = await db.createNote(notebook.id, title: 't', content: content);
+      await state.init();
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildInkTheme(Brightness.dark, sans: miSansFamily),
+      home: Scaffold(
+        body: NoteView(
+          state: state,
+          noteId: note.id,
+          showBack: false,
+          onBack: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    Finder chip(String text) => find.descendant(
+        of: find.byType(NoteView),
+        matching: find.byWidgetPredicate((w) =>
+            w is Text &&
+            w.textSpan != null &&
+            w.textSpan!.toPlainText() == text));
+    expect(chip('registry-vpc.cn-hangzhou.aliyuncs.com'), findsOneWidget);
+    expect(chip('WOSHi010'), findsOneWidget);
+
+    final start = tester.getTopLeft(chip('registry-vpc.cn-hangzhou.aliyuncs.com')) +
+        const Offset(2, 8);
+    final end = tester.getBottomRight(chip('WOSHi010')) - const Offset(2, 8);
+    final gesture = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.moveTo(end);
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await deliverSynthetic('copy');
+    await tester.pumpAndSettle();
+    expect(clipboardWrites, [expected]);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(clipboardWrites, [expected, expected]);
+
+    final rightClick = await tester.startGesture(
+        tester.getCenter(chip('qygqiguo')),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton);
+    await rightClick.up();
+    await tester.pumpAndSettle();
+    final copyButton = find.text('Copy');
+    expect(copyButton, findsOneWidget);
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboardWrites, [expected, expected, expected]);
+
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('pressing Cmd alone keeps drag selection in linked paragraph',
       (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
