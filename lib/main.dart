@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
 
@@ -17,6 +18,7 @@ import 'sync/sync_engine.dart';
 import 'synthetic_paste.dart';
 import 'update/update_checker.dart';
 import 'update/update_flow.dart';
+import 'update/update_installer.dart';
 import 'ui/dialogs.dart';
 import 'ui/home_page.dart';
 import 'ui/lock_screen.dart';
@@ -55,6 +57,7 @@ Future<void> main() async {
     await windowController.init();
   }
   runApp(OneNoteApp(db: db, windowController: windowController));
+  unawaited(clearSelfQuarantine());
 }
 
 class OneNoteApp extends StatefulWidget {

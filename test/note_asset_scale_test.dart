@@ -65,7 +65,7 @@ void main() {
     late String id;
     late AppState ready;
     await tester.runAsync(() async {
-      final work = await db.createNotebook('工作');
+      await db.createNotebook('工作');
       now += 1000;
       await state.init();
       ready = state;
@@ -82,7 +82,7 @@ void main() {
                 attachments: ready.attachments,
                 columnWidth: column,
                 assetWidths: const {},
-                onAssetResize: (_, __) {},
+                onAssetResize: (_, _) {},
               ),
             ),
           ),
@@ -123,7 +123,7 @@ void main() {
     });
     late String id;
     await tester.runAsync(() async {
-      final work = await db.createNotebook('工作');
+      await db.createNotebook('工作');
       now += 1000;
       await state.init();
       id = await state.attachments!.save(await pngBytes(400, 300), 'pic.png');

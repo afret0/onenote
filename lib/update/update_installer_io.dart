@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'update_apply.dart';
+
 String get updatePlatform {
   if (Platform.isMacOS) return 'macos';
   if (Platform.isAndroid) return 'android';
@@ -34,7 +36,8 @@ Future<void> deleteDownloadedPackage(String fileName) async {
 
 Future<String> downloadUpdate(String url, String fileName,
     {required void Function(int received, int total) onProgress,
-    required bool Function() isCancelled}) async {
+    required bool Function() isCancelled,
+    Duration idleTimeout = const Duration(seconds: 30)}) async {
   final dir = await getTemporaryDirectory();
   final file = File('${dir.path}/$fileName');
   if (file.existsSync()) file.deleteSync();
@@ -50,7 +53,9 @@ Future<String> downloadUpdate(String url, String fileName,
     final total = res.contentLength ?? 0;
     var received = 0;
     sink = file.openWrite();
-    await for (final chunk in res.stream) {
+    await for (final chunk in res.stream.timeout(idleTimeout,
+        onTimeout: (eventSink) => eventSink.addError(HttpException(
+            '下载停滞, ${idleTimeout.inSeconds}s 未收到数据')))) {
       if (isCancelled()) {
         throw const HttpException('下载已取消');
       }
@@ -88,6 +93,12 @@ Future<String> _installAndroid(String path) async {
 }
 
 Future<String> _installMac(String dmgPath) async {
+  final target = macAppBundlePath(Platform.resolvedExecutable);
+  if (target == null) {
+    developer.log(
+        'fail, 运行位置不是 .app 包无法替换, exe: ${Platform.resolvedExecutable}');
+    throw const FormatException('运行位置不是 .app 包, 无法应用内更新');
+  }
   final attach = await Process.run(
       'hdiutil', ['attach', '-nobrowse', '-readonly', dmgPath]);
   if (attach.exitCode != 0) {
@@ -105,22 +116,54 @@ Future<String> _installMac(String dmgPath) async {
           'cp', [], '拷出更新应用失败: ${copy.stderr}', copy.exitCode);
     }
     await Process.run('hdiutil', ['detach', mount]);
+    await clearQuarantine('${staging.path}/onenote.app');
+    final swap = macInstallSwapPaths(
+        target: target,
+        stagingPath: staging.path,
+        suffix: '${DateTime.now().millisecondsSinceEpoch}');
+    final fail = await runMacInstallSwap(swap);
+    if (fail != null) {
+      developer.log('fail, 应用内替换失败, target: $target, err: $fail');
+      throw UpdateReplaceException(fail);
+    }
     final script = File('${staging.path}/install.sh');
-    script.writeAsStringSync('#!/bin/sh\n'
-        'while kill -0 $pid 2>/dev/null; do sleep 0.3; done\n'
-        'rm -rf /Applications/onenote.app\n'
-        'cp -R "${staging.path}/onenote.app" /Applications/onenote.app\n'
-        'open /Applications/onenote.app\n'
-        'rm -rf "${staging.path}"\n');
+    script.writeAsStringSync(macInstallScript(
+        pid: pid, stagingPath: staging.path, target: target));
     await Process.start('/bin/sh', [script.path],
         mode: ProcessStartMode.detached);
-    developer.log('done, mac 更新脚本已派出, staging: ${staging.path}');
+    developer.log('done, mac 应用已替换待重启, target: $target');
     exit(0);
   } catch (err) {
     await Process.run('hdiutil', ['detach', mount]);
     staging.deleteSync(recursive: true);
     rethrow;
   }
+}
+
+Future<String?> runMacInstallSwap(MacInstallSwap swap,
+    {QuarantineRunner run = Process.run}) async {
+  for (final cmd in swap.commands) {
+    final res = await run(cmd.first, cmd.sublist(1));
+    if (res.exitCode == 0) continue;
+    final detail = '「${cmd.first}」exit ${res.exitCode}: ${res.stderr}'.trim();
+    if (Directory(swap.retired).existsSync() &&
+        !Directory(swap.target).existsSync()) {
+      final back = await run('mv', [swap.retired, swap.target]);
+      if (back.exitCode != 0) {
+        developer.log(
+            'fail, 回滚旧包失败, target: ${swap.target}, retired: ${swap.retired}, err: ${back.stderr}');
+      }
+    }
+    if (Directory(swap.incoming).existsSync()) {
+      final clean = await run('rm', ['-rf', swap.incoming]);
+      if (clean.exitCode != 0) {
+        developer.log(
+            'fail, 清理半成品新包失败, incoming: ${swap.incoming}, err: ${clean.stderr}');
+      }
+    }
+    return detail;
+  }
+  return null;
 }
 
 Future<String> _installWindows(String zipPath) async {
@@ -177,5 +220,38 @@ Future<void> openExternalUrl(String url) async {
   } else if (Platform.isAndroid) {
     const channel = MethodChannel('onenote/update');
     await channel.invokeMethod<String>('openUrl', {'url': url});
+  }
+}
+
+typedef QuarantineRunner = Future<ProcessResult> Function(
+    String executable, List<String> arguments);
+
+Future<bool> clearQuarantineAt(String path, {QuarantineRunner? runner}) async {
+  final run = runner ?? Process.run;
+  final probe = await run('xattr', ['-r', path]);
+  if (probe.exitCode != 0 || !hasQuarantineMark(probe.stdout as String)) {
+    return false;
+  }
+  final res = await run('xattr', ['-dr', 'com.apple.quarantine', path]);
+  if (res.exitCode != 0) {
+    developer.log(
+        'fail, 清除隔离标记失败, path: $path, exitCode: ${res.exitCode}, stderr: ${res.stderr}');
+    return false;
+  }
+  return true;
+}
+
+Future<void> clearQuarantine(String path) async {
+  if (await clearQuarantineAt(path)) {
+    developer.log('done, 已清除更新包隔离标记, path: $path');
+  }
+}
+
+Future<void> clearSelfQuarantine() async {
+  if (!Platform.isMacOS) return;
+  final app = macAppBundlePath(Platform.resolvedExecutable);
+  if (app == null) return;
+  if (await clearQuarantineAt(app)) {
+    developer.log('done, 已清除自身隔离标记, path: $app');
   }
 }
