@@ -233,7 +233,6 @@ class AppDb extends _$AppDb {
   static const tombstoneRetentionDays = 90;
   static const syncSegMigratedKey = 'syncSegMigrated';
   static const syncUploadCursorMsKey = 'syncSegUploadCursorMs';
-  static const syncUploadCursorIdKey = 'syncSegUploadCursorId';
   static const syncLastCompactAtKey = 'syncSegLastCompactAt';
   static const syncDeviceSeqPrefix = 'syncSegDeviceSeq:';
   static const syncDeviceSeenPrefix = 'syncSegDeviceSeen:';
@@ -1030,21 +1029,14 @@ class AppDb extends _$AppDb {
 
   Future<List<Note>> listAllNotes() => select(notes).get();
 
-  Future<List<Note>> notesChangedAfter(int afterMs, {String afterId = ''}) =>
+  Future<List<Note>> notesChangedAfter(int afterMs) =>
       (select(notes)
-            ..where((t) =>
-                t.syncModifiedAt.isBiggerThanValue(afterMs) |
-                (t.syncModifiedAt.equals(afterMs) &
-                    t.id.isBiggerThanValue(afterId))))
+            ..where((t) => t.syncModifiedAt.isBiggerOrEqualValue(afterMs)))
           .get();
 
-  Future<List<Notebook>> notebooksChangedAfter(int afterMs,
-          {String afterId = ''}) =>
+  Future<List<Notebook>> notebooksChangedAfter(int afterMs) =>
       (select(notebooks)
-            ..where((t) =>
-                t.syncModifiedAt.isBiggerThanValue(afterMs) |
-                (t.syncModifiedAt.equals(afterMs) &
-                    t.id.isBiggerThanValue(afterId))))
+            ..where((t) => t.syncModifiedAt.isBiggerOrEqualValue(afterMs)))
           .get();
 
   Future<int> maxSyncModifiedAt() async {

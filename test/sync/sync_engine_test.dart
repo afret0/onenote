@@ -594,4 +594,25 @@ void main() {
     expect((await b.engine.requestSync('b-steady')).ok, isTrue);
     expect(remote.writeLog, isEmpty);
   });
+
+  test('同毫秒再次编辑仍会推送并覆盖对端', () async {
+    final a = await newDevice('device-A');
+    final b = await newDevice('device-B');
+    final notebook = await a.db.createNotebook('work');
+    final first =
+        await a.db.createNote(notebook.id, title: 'a', content: 'first');
+    final second =
+        await a.db.createNote(notebook.id, title: 'b', content: 'other');
+    final ids = [first.id, second.id]..sort();
+    expect((await a.engine.requestSync('seed')).ok, isTrue);
+    await a.db.saveNote(ids.last, 'b', 'other edited');
+    expect((await a.engine.requestSync('warm-cursor')).uploadedNotes, 1);
+    final updateAt = (await a.db.getNote(ids.first)).updateAt;
+    await a.db.saveNote(ids.first, 'a', 'second');
+    expect((await a.db.getNote(ids.first)).updateAt, updateAt);
+    final outcome = await a.engine.requestSync('same-ms');
+    expect(outcome.uploadedNotes, 1);
+    expect((await b.engine.requestSync('pull')).ok, isTrue);
+    expect((await b.db.getNote(ids.first)).content, 'second');
+  });
 }

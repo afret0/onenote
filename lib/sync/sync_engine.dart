@@ -588,7 +588,6 @@ class SyncEngine extends ChangeNotifier {
     }
     final cursorMs = await db.maxSyncModifiedAt();
     await db.setSetting(AppDb.syncUploadCursorMsKey, '$cursorMs');
-    await db.setSetting(AppDb.syncUploadCursorIdKey, '');
     await db.clearSyncStates();
     for (final record in snapshot) {
       await db.setSyncState(record.key, record.table, record.toJson());
@@ -627,7 +626,6 @@ class SyncEngine extends ChangeNotifier {
     await _writeBaseline(store, deviceId, snapshot, 1);
     final cursorMs = await db.maxSyncModifiedAt();
     await db.setSetting(AppDb.syncUploadCursorMsKey, '$cursorMs');
-    await db.setSetting(AppDb.syncUploadCursorIdKey, '');
     _stats.changedLocal = true;
   }
 
@@ -639,12 +637,11 @@ class SyncEngine extends ChangeNotifier {
     final deviceId = await db.deviceId();
     var cursorMs =
         int.tryParse(await db.getSetting(AppDb.syncUploadCursorMsKey) ?? '') ?? 0;
-    var cursorId = await db.getSetting(AppDb.syncUploadCursorIdKey) ?? '';
     var total = 0;
     SegHead? head;
     while (true) {
       _ensureAlive();
-      final items = await _collectChanges(cursorMs, cursorId, deviceId);
+      final items = await _collectChanges(cursorMs, deviceId);
       if (items.isEmpty) {
         break;
       }
@@ -672,9 +669,7 @@ class SyncEngine extends ChangeNotifier {
       }
       final last = items.last;
       cursorMs = last.modifiedAt;
-      cursorId = last.record.key;
       await db.setSetting(AppDb.syncUploadCursorMsKey, '$cursorMs');
-      await db.setSetting(AppDb.syncUploadCursorIdKey, cursorId);
       total += batch.length;
       if (items.length < AppDb.syncPushBatchLimit) {
         break;
@@ -683,19 +678,18 @@ class SyncEngine extends ChangeNotifier {
     return total;
   }
 
-  Future<List<_PushItem>> _collectChanges(
-      int cursorMs, String cursorId, String deviceId) async {
+  Future<List<_PushItem>> _collectChanges(int cursorMs, String deviceId) async {
     final deviceName = await legacy.deviceName();
     final conflicts = await db.conflictNoteIds();
     final candidates = <_PushItem>[];
     for (final notebook
-        in await db.notebooksChangedAfter(cursorMs, afterId: cursorId)) {
+        in await db.notebooksChangedAfter(cursorMs)) {
       candidates.add(_PushItem(
           legacy.notebookRecord(notebook, deviceId, deviceName),
           notebook.syncModifiedAt));
     }
     for (final note
-        in await db.notesChangedAfter(cursorMs, afterId: cursorId)) {
+        in await db.notesChangedAfter(cursorMs)) {
       if (conflicts.contains(note.id)) {
         developer.log('skip, 笔记存在未裁决冲突不推送, noteId: ${note.id}');
         continue;
@@ -705,8 +699,7 @@ class SyncEngine extends ChangeNotifier {
           note.syncModifiedAt));
     }
     for (final tomb in await db.listTombstones()) {
-      if (tomb.deletedAt > cursorMs ||
-          (tomb.deletedAt == cursorMs && tomb.id.compareTo(cursorId) > 0)) {
+      if (tomb.deletedAt >= cursorMs) {
         candidates.add(_PushItem(
             SegRecord(
               table: tomb.kind,
@@ -1700,8 +1693,7 @@ class SyncEngine extends ChangeNotifier {
         }
         await db.clearSyncStates();
         await db.setSetting(AppDb.syncUploadCursorMsKey, '0');
-        await db.setSetting(AppDb.syncUploadCursorIdKey, '');
-        return const SyncOutcome(ran: true, changedLocal: true);
+            return const SyncOutcome(ran: true, changedLocal: true);
       }
       final gathered = <String, List<SegRecord>>{};
       var remoteCount = 0;
@@ -1733,8 +1725,7 @@ class SyncEngine extends ChangeNotifier {
             '${entry.value.latestSeq}');
       }
       await db.setSetting(AppDb.syncUploadCursorMsKey, '0');
-      await db.setSetting(AppDb.syncUploadCursorIdKey, '');
-      await db.setSetting(AppDb.syncSegMigratedKey, '1');
+        await db.setSetting(AppDb.syncSegMigratedKey, '1');
       await db.setSetting(AppDb.syncLegacyImportedKey, '1');
       lastSyncAt = db.clock();
       await db.setSetting(AppDb.syncLastAtKey, '$lastSyncAt');

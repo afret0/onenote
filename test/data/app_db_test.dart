@@ -307,7 +307,8 @@ void main() {
     expect(await migrated.maxSyncModifiedAt(), 300);
     final changed = await migrated.notesChangedAfter(199);
     expect(changed.map((n) => n.id), containsAll(['n1', 'n2']));
-    expect(await migrated.notesChangedAfter(300, afterId: 'n2'), isEmpty);
+    expect((await migrated.notesChangedAfter(300)).map((n) => n.id), ['n2']);
+    expect(await migrated.notesChangedAfter(301), isEmpty);
     expect((await migrated.findNote('n1'))!.updateAt, 200);
   });
 
