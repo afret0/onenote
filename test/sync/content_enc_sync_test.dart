@@ -8,6 +8,7 @@ import 'package:onenote/data/attachment_store.dart';
 import 'package:onenote/data/content_cipher.dart';
 import 'package:onenote/data/password_lock.dart';
 import 'package:onenote/state/content_vault.dart';
+import 'package:onenote/sync/seg_record.dart';
 import 'package:onenote/sync/sync_engine.dart';
 
 import 'fake_remote_store.dart';
@@ -92,8 +93,8 @@ void main() {
 
     expect((await ea.requestSync('a-push')).ok, isTrue);
     final encKey = '${AttachmentStore.encPrefix}notebook_${notebook.id}/$sha';
-    expect(remote.objects.containsKey('assets/$encKey'), isTrue);
-    expect(remote.objects.containsKey('assets/$sha'), isFalse,
+    expect(remote.objects.containsKey(SegLayout.blobKey(encKey)), isTrue);
+    expect(remote.objects.containsKey(SegLayout.blobKey(sha)), isFalse,
         reason: '只有加密笔记本引用时不上传明文份');
 
     expect((await eb.requestSync('b-pull')).ok, isTrue);

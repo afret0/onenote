@@ -1,12 +1,9 @@
-import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 
 import '../data/app_db.dart';
 import '../state/app_state.dart';
-import '../sync/sync_engine.dart';
-import '../sync/sync_manifest.dart';
 import 'dialogs.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -258,20 +255,14 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       }
       return;
     }
-    bool remoteEmpty = false;
     try {
-      final read = await store.read(SyncEngine.manifestFile);
-      if (read.missing) {
+      if (!await state.sync.remoteHasData()) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('远端没有同步数据，无法重建')));
         }
         return;
       }
-      final raw = read.notModified
-          ? await state.db.getSetting(AppDb.syncManifestCacheKey) ?? '{}'
-          : utf8.decode(read.object!.bytes);
-      remoteEmpty = SyncManifest.decode(raw).isEmpty;
     } catch (err) {
       developer.log('fail, 重建前读取远端失败, err: $err');
       if (mounted) {
@@ -280,24 +271,13 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       }
       return;
     }
-    if (remoteEmpty && state.sync.lossProtect) {
-      developer.log('skip, 远端为空且保护开启拦截重建入口');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('远端数据为空，已开启远端丢失保护，不能清空本地重建；'
-                '如确认远端就是空的，可先关闭保护')));
-      }
-      return;
-    }
     if (!mounted) {
       return;
     }
     final ok = await confirm(context,
         title: '以远端为准重建',
-        message: remoteEmpty
-            ? '远端当前是空的！继续将清空本机全部笔记、笔记本、版本历史与回收站，且无法恢复。确定继续吗？'
-            : '将丢弃本机全部笔记、笔记本、版本历史、回收站与未上传的修改，完全按远端数据重建。此操作不可撤销，确定继续吗？',
-        confirmLabel: remoteEmpty ? '清空并重建' : '丢弃本地并重建',
+        message: '将丢弃本机全部笔记、笔记本、版本历史、回收站与未上传的修改，完全按远端数据重建。此操作不可撤销，确定继续吗？',
+        confirmLabel: '丢弃本地并重建',
         danger: true);
     if (!ok) {
       return;

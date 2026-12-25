@@ -3,9 +3,11 @@ import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:xml/xml.dart';
 
 import '../data/app_db.dart';
 import 'remote_store.dart';
+import 'seg_record.dart';
 
 class WebdavStore implements RemoteStore {
   WebdavStore({
@@ -183,5 +185,74 @@ class WebdavStore implements RemoteStore {
     developer.log(
         'fail, WebDAV 删除失败, path: $path, status: ${response.statusCode}');
     throw StateError('webdav delete $path: ${response.statusCode}');
+  }
+
+  @override
+  Future<List<String>> listDevices() =>
+      _propfindChildren(SegLayout.devicesRoot, collections: true);
+
+  @override
+  Future<List<String>> listBlobs() =>
+      _propfindChildren(SegLayout.blobsRoot, collections: false);
+
+  @override
+  Future<List<String>> listKeys(String prefix) async {
+    final trimmed = prefix.endsWith('/')
+        ? prefix.substring(0, prefix.length - 1)
+        : prefix;
+    final idx = trimmed.lastIndexOf('/');
+    final dir = idx <= 0 ? '' : trimmed.substring(0, idx);
+    final filter = idx <= 0 ? trimmed : trimmed.substring(idx + 1);
+    final names = await _propfindChildren(dir, collections: false);
+    final full = names
+        .where((name) => name.startsWith(filter))
+        .map((name) => dir.isEmpty ? name : '$dir/$name')
+        .toList()
+      ..sort();
+    return full;
+  }
+
+  Future<List<String>> _propfindChildren(String dirKey,
+      {required bool collections}) async {
+    final dirUri = dirKey.isEmpty ? _dirUri('') : _dirUri(dirKey);
+    final request = http.Request('PROPFIND', dirUri)
+      ..headers.addAll({
+        'Authorization': _auth,
+        'Depth': '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+      })
+      ..body =
+          '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>';
+    final response = await http.Response.fromStream(
+        await _client.send(request).timeout(AppDb.syncRequestTimeout));
+    if (response.statusCode == 404) {
+      return [];
+    }
+    if (response.statusCode != 207) {
+      developer.log(
+          'fail, WebDAV 目录列举失败, dir: $dirKey, status: ${response.statusCode}');
+      throw StateError('webdav propfind $dirKey: ${response.statusCode}');
+    }
+    final doc = XmlDocument.parse(utf8.decode(response.bodyBytes));
+    final dirPath = dirUri.path.replaceAll(RegExp(r'/+$'), '');
+    final names = <String>[];
+    for (final entry in doc.findAllElements('response', namespaceUri: '*')) {
+      final href = entry.getElement('href', namespaceUri: '*')?.innerText;
+      if (href == null) {
+        continue;
+      }
+      final path = Uri.decodeComponent(Uri.parse(href.trim()).path)
+          .replaceAll(RegExp(r'/+$'), '');
+      if (path.isEmpty || path == dirPath) {
+        continue;
+      }
+      final isCollection =
+          entry.findAllElements('collection', namespaceUri: '*').isNotEmpty;
+      if (isCollection != collections) {
+        continue;
+      }
+      names.add(path.split('/').last);
+    }
+    return names;
   }
 }

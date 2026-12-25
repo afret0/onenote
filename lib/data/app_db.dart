@@ -21,6 +21,7 @@ class Notebooks extends Table {
   TextColumn get lock => text().nullable()();
   IntColumn get createAt => integer()();
   IntColumn get updateAt => integer()();
+  IntColumn get syncModifiedAt => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -75,6 +76,7 @@ class Notes extends Table {
   TextColumn get lock => text().nullable()();
   IntColumn get createAt => integer()();
   IntColumn get updateAt => integer()();
+  IntColumn get syncModifiedAt => integer().withDefault(const Constant(0))();
   IntColumn get deletedAt => integer().nullable()();
 
   @override
@@ -229,6 +231,21 @@ class AppDb extends _$AppDb {
   static const syncKindNote = 'note';
   static const syncKindNotebook = 'notebook';
   static const tombstoneRetentionDays = 90;
+  static const syncSegMigratedKey = 'syncSegMigrated';
+  static const syncUploadCursorMsKey = 'syncSegUploadCursorMs';
+  static const syncUploadCursorIdKey = 'syncSegUploadCursorId';
+  static const syncLastCompactAtKey = 'syncSegLastCompactAt';
+  static const syncDeviceSeqPrefix = 'syncSegDeviceSeq:';
+  static const syncDeviceSeenPrefix = 'syncSegDeviceSeen:';
+  static const syncBlobOrphanPrefix = 'syncSegBlobOrphan:';
+  static const syncLegacyImportedKey = 'syncSegLegacyImported';
+  static const syncSegRetentionDays = 90;
+  static const syncPushBatchLimit = 500;
+  static const syncCompactIntervalMs = 24 * 3600 * 1000;
+  static const syncKindAppLock = 'appLock';
+  static const syncKindPrivacy = 'privacy';
+  static const syncKindSearchScope = 'searchScope';
+  static const syncKindSearchExclude = 'searchExclude';
   static const syncRequestTimeout = Duration(seconds: 15);
   static const syncPollMinutesMax = 1440;
   static const appLockKey = 'appLock';
@@ -267,7 +284,7 @@ class AppDb extends _$AppDb {
   static String spaceDbName(String spaceId) => 'onenote_space_$spaceId';
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -348,6 +365,15 @@ class AppDb extends _$AppDb {
                   "ALTER TABLE notebooks ADD COLUMN type TEXT NOT NULL DEFAULT 'normal'");
             }
           }
+          if (from < 11) {
+            await _addColumnIfAbsent(m, notes, notes.syncModifiedAt);
+            await _addColumnIfAbsent(m, notebooks, notebooks.syncModifiedAt);
+            await customStatement(
+                'UPDATE notes SET sync_modified_at = MAX(update_at, COALESCE(deleted_at, 0))');
+            await customStatement(
+                'UPDATE notebooks SET sync_modified_at = update_at');
+            developer.log('done, v11 迁移回填同步游标列 syncModifiedAt');
+          }
         },
       );
 
@@ -384,7 +410,8 @@ class AppDb extends _$AppDb {
         color: Value(color),
         sortKey: Value(sortKey),
         createAt: now,
-        updateAt: now));
+        updateAt: now,
+        syncModifiedAt: Value(now)));
     developer.log(
         'done, 笔记本已创建, notebookId: $id, name: $name, color: $color, sortKey: $sortKey');
     return (select(notebooks)..where((t) => t.id.equals(id))).getSingle();
@@ -392,7 +419,10 @@ class AppDb extends _$AppDb {
 
   Future<void> renameNotebook(String id, String name) async {
     await (update(notebooks)..where((t) => t.id.equals(id))).write(
-        NotebooksCompanion(name: Value(name), updateAt: Value(clock())));
+        NotebooksCompanion(
+            name: Value(name),
+            updateAt: Value(clock()),
+            syncModifiedAt: Value(clock())));
   }
 
   Future<void> setNotebookColor(String id, int color) async {
@@ -403,7 +433,10 @@ class AppDb extends _$AppDb {
       return;
     }
     await (update(notebooks)..where((t) => t.id.equals(id))).write(
-        NotebooksCompanion(color: Value(color), updateAt: Value(clock())));
+        NotebooksCompanion(
+            color: Value(color),
+            updateAt: Value(clock()),
+            syncModifiedAt: Value(clock())));
     developer.log(
         'done, 笔记本颜色已更新, notebookId: $id, old: ${row.color}, new: $color');
   }
@@ -413,14 +446,20 @@ class AppDb extends _$AppDb {
 
   Future<void> setNotebookLock(String id, String? lockJson) async {
     await (update(notebooks)..where((t) => t.id.equals(id))).write(
-        NotebooksCompanion(lock: Value(lockJson), updateAt: Value(clock())));
+        NotebooksCompanion(
+            lock: Value(lockJson),
+            updateAt: Value(clock()),
+            syncModifiedAt: Value(clock())));
     developer.log(
         'done, 笔记本密码已更新, notebookId: $id, locked: ${lockJson != null}');
   }
 
   Future<void> setNoteLock(String id, String? lockJson) async {
     await (update(notes)..where((t) => t.id.equals(id))).write(
-        NotesCompanion(lock: Value(lockJson), updateAt: Value(clock())));
+        NotesCompanion(
+            lock: Value(lockJson),
+            updateAt: Value(clock()),
+            syncModifiedAt: Value(clock())));
     developer.log('done, 笔记密码已更新, noteId: $id, locked: ${lockJson != null}');
   }
 
@@ -464,18 +503,22 @@ class AppDb extends _$AppDb {
       return;
     }
     await transaction(() async {
+      final now = clock();
       if (rows.any((n) => n.sortKey == null)) {
         for (var i = 0; i < rows.length; i++) {
           await (update(notebooks)..where((t) => t.id.equals(rows[i].id)))
-              .write(NotebooksCompanion(sortKey: Value(i)));
+              .write(NotebooksCompanion(
+                  sortKey: Value(i), syncModifiedAt: Value(now)));
         }
       }
       final aKey = rows[index].sortKey ?? index;
       final bKey = rows[target].sortKey ?? target;
       await (update(notebooks)..where((t) => t.id.equals(rows[index].id)))
-          .write(NotebooksCompanion(sortKey: Value(bKey)));
+          .write(NotebooksCompanion(
+              sortKey: Value(bKey), syncModifiedAt: Value(now)));
       await (update(notebooks)..where((t) => t.id.equals(rows[target].id)))
-          .write(NotebooksCompanion(sortKey: Value(aKey)));
+          .write(NotebooksCompanion(
+              sortKey: Value(aKey), syncModifiedAt: Value(now)));
     });
     developer.log('done, 笔记本已移动, notebookId: $id, from: $index, to: $target');
   }
@@ -526,7 +569,8 @@ class AppDb extends _$AppDb {
         headingIndex: Value(headingIndex),
         sortKey: Value(sortKey),
         createAt: now,
-        updateAt: now));
+        updateAt: now,
+        syncModifiedAt: Value(now)));
     await _insertVersion(id, title, content, now, assetRefs: refs);
     developer.log(
         'done, 笔记已创建, noteId: $id, notebookId: $notebookId, sortKey: $sortKey, format: $format');
@@ -540,7 +584,9 @@ class AppDb extends _$AppDb {
       return;
     }
     await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
-        format: Value(format), updateAt: Value(clock())));
+        format: Value(format),
+        updateAt: Value(clock()),
+        syncModifiedAt: Value(clock())));
     developer.log(
         'done, 笔记格式已切换, noteId: $id, ${note.format} -> $format');
   }
@@ -573,7 +619,8 @@ class AppDb extends _$AppDb {
         headingIndex: headingIndex == null
             ? const Value.absent()
             : Value(headingIndex),
-        updateAt: Value(now)));
+        updateAt: Value(now),
+        syncModifiedAt: Value(now)));
     final latest = await (select(noteVersions)
           ..where((t) => t.noteId.equals(id))
           ..orderBy([(t) => OrderingTerm.desc(t.createAt)])
@@ -621,10 +668,16 @@ class AppDb extends _$AppDb {
     await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
         content: Value(content),
         assetRefs: Value(assetRefs),
+        syncModifiedAt: Value(clock()),
         headingIndex: headingIndex == null
             ? const Value.absent()
             : Value(headingIndex)));
-    developer.log('done, 笔记内容表示已重写(加密/解密不记版本不改时间), noteId: $id, encrypted: ${ContentCipher.isEncrypted(content)}');
+    developer.log('done, 笔记内容表示已重写(加密/解密不记版本), noteId: $id, encrypted: ${ContentCipher.isEncrypted(content)}');
+  }
+
+  Future<void> markNoteSyncModified(String id) async {
+    await (update(notes)..where((t) => t.id.equals(id)))
+        .write(NotesCompanion(syncModifiedAt: Value(clock())));
   }
 
   Future<void> rewriteVersionContent(
@@ -647,14 +700,15 @@ class AppDb extends _$AppDb {
       .get();
 
   Future<void> softDeleteNote(String id) async {
-    await (update(notes)..where((t) => t.id.equals(id)))
-        .write(NotesCompanion(deletedAt: Value(clock())));
+    final now = clock();
+    await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
+        deletedAt: Value(now), syncModifiedAt: Value(now)));
     developer.log('done, 笔记已移入回收站, noteId: $id');
   }
 
   Future<void> restoreNote(String id) async {
-    await (update(notes)..where((t) => t.id.equals(id)))
-        .write(const NotesCompanion(deletedAt: Value(null)));
+    await (update(notes)..where((t) => t.id.equals(id))).write(NotesCompanion(
+        deletedAt: const Value(null), syncModifiedAt: Value(clock())));
     developer.log('done, 笔记已从回收站恢复, noteId: $id');
   }
 
@@ -699,6 +753,14 @@ class AppDb extends _$AppDb {
   Future<Map<String, SyncStateData>> syncStateMap() async => {
         for (final row in await select(syncState).get()) row.id: row,
       };
+
+  Future<SyncStateData?> syncStateOf(String id) =>
+      (select(syncState)..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  Future<int> clearSyncStates() => delete(syncState).go();
+
+  Future<List<SyncStateData>> syncStatesOfKinds(List<String> kinds) =>
+      (select(syncState)..where((t) => t.kind.isIn(kinds))).get();
 
   Future<void> setSyncState(
       String id, String kind, Map<String, dynamic> baseJson) async {
@@ -774,6 +836,7 @@ class AppDb extends _$AppDb {
           lock: Value(lock),
           createAt: createAt,
           updateAt: updateAt,
+          syncModifiedAt: const Value(0),
           deletedAt: Value(deletedAt)));
       await _insertVersion(id, title, content, updateAt, assetRefs: assetRefs);
     });
@@ -791,7 +854,8 @@ class AppDb extends _$AppDb {
         sortKey: Value(sortKey),
         lock: Value(lock),
         createAt: createAt,
-        updateAt: updateAt));
+        updateAt: updateAt,
+        syncModifiedAt: const Value(0)));
     developer.log('done, 远端笔记本已应用本地, notebookId: $id, name: $name');
   }
 
@@ -857,11 +921,13 @@ class AppDb extends _$AppDb {
           'skip, 笔记移动越界, noteId: $id, index: $index, delta: $delta, total: ${rows.length}');
       return;
     }
+    final now = clock();
     await transaction(() async {
       if (rows.any((n) => n.sortKey == null)) {
         for (var i = 0; i < rows.length; i++) {
           await (update(notes)..where((t) => t.id.equals(rows[i].id)))
-              .write(NotesCompanion(sortKey: Value(i)));
+              .write(NotesCompanion(
+                  sortKey: Value(i), syncModifiedAt: Value(now)));
         }
         final trashed = await (select(notes)
               ..where((t) =>
@@ -871,15 +937,18 @@ class AppDb extends _$AppDb {
             .get();
         for (var i = 0; i < trashed.length; i++) {
           await (update(notes)..where((t) => t.id.equals(trashed[i].id)))
-              .write(NotesCompanion(sortKey: Value(rows.length + i)));
+              .write(NotesCompanion(
+                  sortKey: Value(rows.length + i), syncModifiedAt: Value(now)));
         }
       }
       final aKey = rows[index].sortKey ?? index;
       final bKey = rows[target].sortKey ?? target;
       await (update(notes)..where((t) => t.id.equals(rows[index].id)))
-          .write(NotesCompanion(sortKey: Value(bKey)));
+          .write(NotesCompanion(
+              sortKey: Value(bKey), syncModifiedAt: Value(now)));
       await (update(notes)..where((t) => t.id.equals(rows[target].id)))
-          .write(NotesCompanion(sortKey: Value(aKey)));
+          .write(NotesCompanion(
+              sortKey: Value(aKey), syncModifiedAt: Value(now)));
     });
     developer.log(
         'done, 笔记已移动, noteId: $id, notebookId: ${note.notebookId}, from: $index, to: $target');
@@ -911,16 +980,19 @@ class AppDb extends _$AppDb {
               ..orderBy([(t) => OrderingTerm.desc(t.deletedAt)]))
             .get()
         : const <Note>[];
+    final now = clock();
     await transaction(() async {
       for (var i = 0; i < ordered.length; i++) {
         if (ordered[i].sortKey != i) {
           await (update(notes)..where((t) => t.id.equals(ordered[i].id)))
-              .write(NotesCompanion(sortKey: Value(i)));
+              .write(NotesCompanion(
+                  sortKey: Value(i), syncModifiedAt: Value(now)));
         }
       }
       for (var i = 0; i < trashed.length; i++) {
         await (update(notes)..where((t) => t.id.equals(trashed[i].id)))
-            .write(NotesCompanion(sortKey: Value(rows.length + i)));
+            .write(NotesCompanion(
+                sortKey: Value(rows.length + i), syncModifiedAt: Value(now)));
       }
     });
     developer.log(
@@ -948,7 +1020,8 @@ class AppDb extends _$AppDb {
             .write(NotesCompanion(
                 notebookId: Value(notebookId),
                 sortKey: Value(manual ? minKey - ids.length + i : null),
-                updateAt: Value(now)));
+                updateAt: Value(now),
+                syncModifiedAt: Value(now)));
       }
     });
     developer.log(
@@ -956,6 +1029,39 @@ class AppDb extends _$AppDb {
   }
 
   Future<List<Note>> listAllNotes() => select(notes).get();
+
+  Future<List<Note>> notesChangedAfter(int afterMs, {String afterId = ''}) =>
+      (select(notes)
+            ..where((t) =>
+                t.syncModifiedAt.isBiggerThanValue(afterMs) |
+                (t.syncModifiedAt.equals(afterMs) &
+                    t.id.isBiggerThanValue(afterId))))
+          .get();
+
+  Future<List<Notebook>> notebooksChangedAfter(int afterMs,
+          {String afterId = ''}) =>
+      (select(notebooks)
+            ..where((t) =>
+                t.syncModifiedAt.isBiggerThanValue(afterMs) |
+                (t.syncModifiedAt.equals(afterMs) &
+                    t.id.isBiggerThanValue(afterId))))
+          .get();
+
+  Future<int> maxSyncModifiedAt() async {
+    var max = 0;
+    for (final query in [
+      'SELECT MAX(sync_modified_at) AS m FROM notes',
+      'SELECT MAX(sync_modified_at) AS m FROM notebooks',
+      'SELECT MAX(deleted_at) AS m FROM tombstones',
+    ]) {
+      final row = await customSelect(query).getSingleOrNull();
+      final value = row?.read<int?>('m') ?? 0;
+      if (value > max) {
+        max = value;
+      }
+    }
+    return max;
+  }
 
   Future<List<Note>> listTrash() => (select(notes)
         ..where((t) => t.deletedAt.isNotNull())

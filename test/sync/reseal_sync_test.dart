@@ -7,6 +7,7 @@ import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/attachment_store.dart';
 import 'package:onenote/data/password_lock.dart';
 import 'package:onenote/state/content_vault.dart';
+import 'package:onenote/sync/seg_record.dart';
 import 'package:onenote/sync/sync_engine.dart';
 
 import 'fake_remote_store.dart';
@@ -94,14 +95,14 @@ void main() {
     await vaultA.remember(scope, 'p2', lock2);
     await a.setNotebookLock(notebook.id, lock2.encode());
     await vaultA.resealScope(scope);
-    expect((await a.getNote(note.id)).updateAt, oldUpdateAt,
-        reason: '重密封不改 updateAt');
+    final resealAt = (await a.getNote(note.id)).updateAt;
+    expect(resealAt, oldUpdateAt, reason: '重密封不改 updateAt');
     expect((await ea.requestSync('a-reseal-push')).ok, isTrue);
 
     expect((await eb.requestSync('b-pull-reseal')).ok, isTrue);
     final adopted = await b.getNote(note.id);
     expect(adopted.content, isNot(oldCipher));
-    expect(adopted.updateAt, oldUpdateAt);
+    expect(adopted.updateAt, resealAt);
     expect(vaultB.plainOf(adopted.content), isNull);
     await vaultB.remember(scope, 'p2', lock2);
     expect(vaultB.plainOf(adopted.content), 'secret');
@@ -110,8 +111,11 @@ void main() {
     expect((await ea.requestSync('a-steady')).ok, isTrue);
     expect((await eb.requestSync('b-steady')).ok, isTrue);
     expect(remote.writeLog, isEmpty);
-    expect(remote.readLog.every((p) => p == 'manifest.json'), isTrue,
-        reason: '收敛后不再读正文: ${remote.readLog}');
+    expect(
+        remote.readLog.every(
+            (p) => p == 'LIST:devices/' || p.endsWith('/head.json')),
+        isTrue,
+        reason: '收敛后只读设备列表与 head: ${remote.readLog}');
   });
 
   test('加密附件换密后推送覆盖远端, 旧盐接收方不推旧字节且开图回源', () async {
@@ -142,7 +146,7 @@ void main() {
     expect((await ea.requestSync('a-push')).ok, isTrue);
     expect((await eb.requestSync('b-pull')).ok, isTrue);
     await vaultB.remember(scope, 'p1', lock1);
-    final oldRemoteAsset = remote.objects['assets/$encKey']!;
+    final oldRemoteAsset = remote.objects[SegLayout.blobKey(encKey)]!;
     expect(await storeB.readKey(encKey), oldRemoteAsset);
 
     now += 1000;
@@ -151,7 +155,7 @@ void main() {
     await a.setNotebookLock(notebook.id, lock2.encode());
     await vaultA.resealScope(scope);
     expect((await ea.requestSync('a-reseal-push')).ok, isTrue);
-    final newRemoteAsset = remote.objects['assets/$encKey']!;
+    final newRemoteAsset = remote.objects[SegLayout.blobKey(encKey)]!;
     expect(newRemoteAsset, isNot(oldRemoteAsset));
 
     expect((await eb.requestSync('b-pull-reseal')).ok, isTrue);
@@ -165,7 +169,7 @@ void main() {
     await vaultB.remember(scope, 'p2', lock2);
     remote.clearLogs();
     expect((await eb.requestSync('b-stale-bytes-push')).ok, isTrue);
-    expect(remote.writeLog.where((p) => p.startsWith('assets/')), isEmpty,
+    expect(remote.writeLog.where((p) => p.startsWith('blobs/')), isEmpty,
         reason: '新密钥但本地仍旧盐字节不推送: ${remote.writeLog}');
 
     final vaultB2 = ContentVault(b, attachments: () => storeB);
@@ -179,7 +183,10 @@ void main() {
     expect((await ea.requestSync('a-steady')).ok, isTrue);
     expect((await eb.requestSync('b-steady')).ok, isTrue);
     expect(remote.writeLog, isEmpty);
-    expect(remote.readLog.every((p) => p == 'manifest.json'), isTrue,
+    expect(
+        remote.readLog.every(
+            (p) => p == 'LIST:devices/' || p.endsWith('/head.json')),
+        isTrue,
         reason: '收敛后不再读正文与附件: ${remote.readLog}');
   });
 

@@ -34,6 +34,7 @@ Note fakeNote(String id, int createAt) => Note(
       headingIndex: '',
       createAt: createAt,
       updateAt: createAt,
+      syncModifiedAt: createAt,
     );
 
 double colorDistance(int a, int b) {

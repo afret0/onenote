@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/state/app_state.dart';
 import 'package:onenote/sync/sync_engine.dart';
-import 'package:onenote/sync/sync_manifest.dart';
+import 'package:onenote/sync/seg_record.dart';
 
 import 'fake_remote_store.dart';
 
@@ -34,8 +34,41 @@ void main() {
     return engine;
   }
 
-  SyncManifest manifest() => SyncManifest.decode(
-      utf8.decode(remote.objects[SyncEngine.manifestFile]!));
+  List<SegRecord> remoteRecords() {
+    final records = <SegRecord>[];
+    for (final entry in remote.objects.entries) {
+      if (entry.key.endsWith('.jsonl')) {
+        records.addAll(SegLayout.decodeSegment(utf8.decode(entry.value)));
+      } else if (entry.key.contains('/baseline-')) {
+        records.addAll(SegLayout.decodeBaseline(utf8.decode(entry.value)));
+      }
+    }
+    return records;
+  }
+
+  SegRecord? latestMeta(String kind, String id) {
+    SegRecord? best;
+    for (final record in remoteRecords()) {
+      if (record.table != kind || record.id != id) {
+        continue;
+      }
+      if (best == null || record.updatedAt >= best.updatedAt) {
+        best = record;
+      }
+    }
+    return best;
+  }
+
+  Set<String> metaIds(String kind, String id) {
+    final record = latestMeta(kind, id);
+    if (record == null || record.deleted) {
+      return {};
+    }
+    return {
+      for (final item in (record.payload['ids'] as List? ?? const []))
+        item as String,
+    };
+  }
 
   Future<void> exclude(AppDb db, String notebookId, Set<String> ids) async {
     if (ids.isEmpty) {
@@ -93,9 +126,8 @@ void main() {
     await exclude(a, work.id, {drop.id});
 
     expect((await ea.requestSync('a-push')).ok, isTrue);
-    final pushed = manifest();
-    expect(pushed.searchScope, {work.id});
-    expect(pushed.searchNoteExclusions[work.id]!.excludedNotes, {drop.id});
+    expect(metaIds(AppDb.syncKindSearchScope, 'scope'), {work.id});
+    expect(metaIds(AppDb.syncKindSearchExclude, work.id), {drop.id});
 
     expect((await eb.requestSync('b-pull')).ok, isTrue);
     expect(await b.getSetting(AppDb.searchScopeKey), work.id);
@@ -135,7 +167,7 @@ void main() {
     expect(await a.getSetting(AppDb.searchScopeKey), life.id);
     expect(await a.getSetting('${AppDb.searchExcludeNotesPrefix}${work.id}'),
         isNull);
-    expect(manifest().searchNoteExclusions[work.id]!.excludedNotes, isEmpty);
+    expect(metaIds(AppDb.syncKindSearchExclude, work.id), isEmpty);
   });
 
   test('收敛后零写, 旧版无时间戳本地值首次同步补齐并传播', () async {
@@ -180,7 +212,8 @@ void main() {
     await exclude(a, gone.id, {'phantom'});
     expect((await ea.requestSync('a-push')).ok, isTrue);
     expect((await eb.requestSync('b-pull')).ok, isTrue);
-    expect(manifest().searchNoteExclusions.keys, containsAll([work.id, gone.id]));
+    expect(metaIds(AppDb.syncKindSearchExclude, work.id), {drop.id});
+    expect(metaIds(AppDb.syncKindSearchExclude, gone.id), {'phantom'});
 
     now += 1000;
     await a.hardDeleteNote(drop.id);
@@ -190,9 +223,8 @@ void main() {
     await a.deleteSetting('${AppDb.searchExcludeNotesPrefix}${gone.id}');
     await a.deleteSetting('${AppDb.searchExcludeUpdateAtPrefix}${gone.id}');
     expect((await ea.requestSync('a-clean')).ok, isTrue);
-    final pushed = manifest();
-    expect(pushed.searchNoteExclusions.containsKey(gone.id), isFalse);
-    expect(pushed.searchNoteExclusions[work.id]!.excludedNotes, isEmpty);
+    expect(latestMeta(AppDb.syncKindSearchExclude, gone.id)!.deleted, isTrue);
+    expect(metaIds(AppDb.syncKindSearchExclude, work.id), isEmpty);
 
     expect((await eb.requestSync('b-clean')).ok, isTrue);
     expect(await b.getSetting('${AppDb.searchExcludeNotesPrefix}${work.id}'),

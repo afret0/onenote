@@ -61,4 +61,44 @@ class FakeRemoteStore implements RemoteStore {
     writeLog.clear();
     readLog.clear();
   }
+
+  @override
+  Future<List<String>> listDevices() async {
+    readLog.add('LIST:devices/');
+    if (failAll) {
+      throw StateError('remote down');
+    }
+    final ids = <String>{};
+    for (final key in objects.keys) {
+      if (key.startsWith('devices/')) {
+        final parts = key.split('/');
+        if (parts.length >= 3) {
+          ids.add(parts[1]);
+        }
+      }
+    }
+    return ids.toList()..sort();
+  }
+
+  @override
+  Future<List<String>> listBlobs() async {
+    readLog.add('LIST:blobs/');
+    if (failAll) {
+      throw StateError('remote down');
+    }
+    return objects.keys
+        .where((key) => key.startsWith('blobs/'))
+        .map((key) => key.substring('blobs/'.length))
+        .toList()
+      ..sort();
+  }
+
+  @override
+  Future<List<String>> listKeys(String prefix) async {
+    readLog.add('LIST:$prefix');
+    if (failAll) {
+      throw StateError('remote down');
+    }
+    return objects.keys.where((key) => key.startsWith(prefix)).toList()..sort();
+  }
 }

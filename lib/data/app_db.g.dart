@@ -79,6 +79,18 @@ class $NotebooksTable extends Notebooks
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _syncModifiedAtMeta = const VerificationMeta(
+    'syncModifiedAt',
+  );
+  @override
+  late final GeneratedColumn<int> syncModifiedAt = GeneratedColumn<int>(
+    'sync_modified_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -88,6 +100,7 @@ class $NotebooksTable extends Notebooks
     lock,
     createAt,
     updateAt,
+    syncModifiedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -148,6 +161,15 @@ class $NotebooksTable extends Notebooks
     } else if (isInserting) {
       context.missing(_updateAtMeta);
     }
+    if (data.containsKey('sync_modified_at')) {
+      context.handle(
+        _syncModifiedAtMeta,
+        syncModifiedAt.isAcceptableOrUnknown(
+          data['sync_modified_at']!,
+          _syncModifiedAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -185,6 +207,10 @@ class $NotebooksTable extends Notebooks
         DriftSqlType.int,
         data['${effectivePrefix}update_at'],
       )!,
+      syncModifiedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_modified_at'],
+      )!,
     );
   }
 
@@ -202,6 +228,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
   final String? lock;
   final int createAt;
   final int updateAt;
+  final int syncModifiedAt;
   const Notebook({
     required this.id,
     required this.name,
@@ -210,6 +237,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     this.lock,
     required this.createAt,
     required this.updateAt,
+    required this.syncModifiedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -225,6 +253,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     }
     map['create_at'] = Variable<int>(createAt);
     map['update_at'] = Variable<int>(updateAt);
+    map['sync_modified_at'] = Variable<int>(syncModifiedAt);
     return map;
   }
 
@@ -239,6 +268,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       lock: lock == null && nullToAbsent ? const Value.absent() : Value(lock),
       createAt: Value(createAt),
       updateAt: Value(updateAt),
+      syncModifiedAt: Value(syncModifiedAt),
     );
   }
 
@@ -255,6 +285,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       lock: serializer.fromJson<String?>(json['lock']),
       createAt: serializer.fromJson<int>(json['createAt']),
       updateAt: serializer.fromJson<int>(json['updateAt']),
+      syncModifiedAt: serializer.fromJson<int>(json['syncModifiedAt']),
     );
   }
   @override
@@ -268,6 +299,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       'lock': serializer.toJson<String?>(lock),
       'createAt': serializer.toJson<int>(createAt),
       'updateAt': serializer.toJson<int>(updateAt),
+      'syncModifiedAt': serializer.toJson<int>(syncModifiedAt),
     };
   }
 
@@ -279,6 +311,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     Value<String?> lock = const Value.absent(),
     int? createAt,
     int? updateAt,
+    int? syncModifiedAt,
   }) => Notebook(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -287,6 +320,7 @@ class Notebook extends DataClass implements Insertable<Notebook> {
     lock: lock.present ? lock.value : this.lock,
     createAt: createAt ?? this.createAt,
     updateAt: updateAt ?? this.updateAt,
+    syncModifiedAt: syncModifiedAt ?? this.syncModifiedAt,
   );
   Notebook copyWithCompanion(NotebooksCompanion data) {
     return Notebook(
@@ -297,6 +331,9 @@ class Notebook extends DataClass implements Insertable<Notebook> {
       lock: data.lock.present ? data.lock.value : this.lock,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
       updateAt: data.updateAt.present ? data.updateAt.value : this.updateAt,
+      syncModifiedAt: data.syncModifiedAt.present
+          ? data.syncModifiedAt.value
+          : this.syncModifiedAt,
     );
   }
 
@@ -309,14 +346,23 @@ class Notebook extends DataClass implements Insertable<Notebook> {
           ..write('sortKey: $sortKey, ')
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
-          ..write('updateAt: $updateAt')
+          ..write('updateAt: $updateAt, ')
+          ..write('syncModifiedAt: $syncModifiedAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, name, color, sortKey, lock, createAt, updateAt);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    color,
+    sortKey,
+    lock,
+    createAt,
+    updateAt,
+    syncModifiedAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -327,7 +373,8 @@ class Notebook extends DataClass implements Insertable<Notebook> {
           other.sortKey == this.sortKey &&
           other.lock == this.lock &&
           other.createAt == this.createAt &&
-          other.updateAt == this.updateAt);
+          other.updateAt == this.updateAt &&
+          other.syncModifiedAt == this.syncModifiedAt);
 }
 
 class NotebooksCompanion extends UpdateCompanion<Notebook> {
@@ -338,6 +385,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
   final Value<String?> lock;
   final Value<int> createAt;
   final Value<int> updateAt;
+  final Value<int> syncModifiedAt;
   final Value<int> rowid;
   const NotebooksCompanion({
     this.id = const Value.absent(),
@@ -347,6 +395,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     this.lock = const Value.absent(),
     this.createAt = const Value.absent(),
     this.updateAt = const Value.absent(),
+    this.syncModifiedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   NotebooksCompanion.insert({
@@ -357,6 +406,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     this.lock = const Value.absent(),
     required int createAt,
     required int updateAt,
+    this.syncModifiedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        name = Value(name),
@@ -370,6 +420,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     Expression<String>? lock,
     Expression<int>? createAt,
     Expression<int>? updateAt,
+    Expression<int>? syncModifiedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -380,6 +431,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
       if (lock != null) 'lock': lock,
       if (createAt != null) 'create_at': createAt,
       if (updateAt != null) 'update_at': updateAt,
+      if (syncModifiedAt != null) 'sync_modified_at': syncModifiedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -392,6 +444,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     Value<String?>? lock,
     Value<int>? createAt,
     Value<int>? updateAt,
+    Value<int>? syncModifiedAt,
     Value<int>? rowid,
   }) {
     return NotebooksCompanion(
@@ -402,6 +455,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
       lock: lock ?? this.lock,
       createAt: createAt ?? this.createAt,
       updateAt: updateAt ?? this.updateAt,
+      syncModifiedAt: syncModifiedAt ?? this.syncModifiedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -430,6 +484,9 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
     if (updateAt.present) {
       map['update_at'] = Variable<int>(updateAt.value);
     }
+    if (syncModifiedAt.present) {
+      map['sync_modified_at'] = Variable<int>(syncModifiedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -446,6 +503,7 @@ class NotebooksCompanion extends UpdateCompanion<Notebook> {
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
           ..write('updateAt: $updateAt, ')
+          ..write('syncModifiedAt: $syncModifiedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -576,6 +634,18 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _syncModifiedAtMeta = const VerificationMeta(
+    'syncModifiedAt',
+  );
+  @override
+  late final GeneratedColumn<int> syncModifiedAt = GeneratedColumn<int>(
+    'sync_modified_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _deletedAtMeta = const VerificationMeta(
     'deletedAt',
   );
@@ -600,6 +670,7 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     lock,
     createAt,
     updateAt,
+    syncModifiedAt,
     deletedAt,
   ];
   @override
@@ -692,6 +763,15 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     } else if (isInserting) {
       context.missing(_updateAtMeta);
     }
+    if (data.containsKey('sync_modified_at')) {
+      context.handle(
+        _syncModifiedAtMeta,
+        syncModifiedAt.isAcceptableOrUnknown(
+          data['sync_modified_at']!,
+          _syncModifiedAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('deleted_at')) {
       context.handle(
         _deletedAtMeta,
@@ -751,6 +831,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         DriftSqlType.int,
         data['${effectivePrefix}update_at'],
       )!,
+      syncModifiedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sync_modified_at'],
+      )!,
       deletedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}deleted_at'],
@@ -776,6 +860,7 @@ class Note extends DataClass implements Insertable<Note> {
   final String? lock;
   final int createAt;
   final int updateAt;
+  final int syncModifiedAt;
   final int? deletedAt;
   const Note({
     required this.id,
@@ -789,6 +874,7 @@ class Note extends DataClass implements Insertable<Note> {
     this.lock,
     required this.createAt,
     required this.updateAt,
+    required this.syncModifiedAt,
     this.deletedAt,
   });
   @override
@@ -809,6 +895,7 @@ class Note extends DataClass implements Insertable<Note> {
     }
     map['create_at'] = Variable<int>(createAt);
     map['update_at'] = Variable<int>(updateAt);
+    map['sync_modified_at'] = Variable<int>(syncModifiedAt);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<int>(deletedAt);
     }
@@ -830,6 +917,7 @@ class Note extends DataClass implements Insertable<Note> {
       lock: lock == null && nullToAbsent ? const Value.absent() : Value(lock),
       createAt: Value(createAt),
       updateAt: Value(updateAt),
+      syncModifiedAt: Value(syncModifiedAt),
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(deletedAt),
@@ -853,6 +941,7 @@ class Note extends DataClass implements Insertable<Note> {
       lock: serializer.fromJson<String?>(json['lock']),
       createAt: serializer.fromJson<int>(json['createAt']),
       updateAt: serializer.fromJson<int>(json['updateAt']),
+      syncModifiedAt: serializer.fromJson<int>(json['syncModifiedAt']),
       deletedAt: serializer.fromJson<int?>(json['deletedAt']),
     );
   }
@@ -871,6 +960,7 @@ class Note extends DataClass implements Insertable<Note> {
       'lock': serializer.toJson<String?>(lock),
       'createAt': serializer.toJson<int>(createAt),
       'updateAt': serializer.toJson<int>(updateAt),
+      'syncModifiedAt': serializer.toJson<int>(syncModifiedAt),
       'deletedAt': serializer.toJson<int?>(deletedAt),
     };
   }
@@ -887,6 +977,7 @@ class Note extends DataClass implements Insertable<Note> {
     Value<String?> lock = const Value.absent(),
     int? createAt,
     int? updateAt,
+    int? syncModifiedAt,
     Value<int?> deletedAt = const Value.absent(),
   }) => Note(
     id: id ?? this.id,
@@ -900,6 +991,7 @@ class Note extends DataClass implements Insertable<Note> {
     lock: lock.present ? lock.value : this.lock,
     createAt: createAt ?? this.createAt,
     updateAt: updateAt ?? this.updateAt,
+    syncModifiedAt: syncModifiedAt ?? this.syncModifiedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
   );
   Note copyWithCompanion(NotesCompanion data) {
@@ -919,6 +1011,9 @@ class Note extends DataClass implements Insertable<Note> {
       lock: data.lock.present ? data.lock.value : this.lock,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
       updateAt: data.updateAt.present ? data.updateAt.value : this.updateAt,
+      syncModifiedAt: data.syncModifiedAt.present
+          ? data.syncModifiedAt.value
+          : this.syncModifiedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
     );
   }
@@ -937,6 +1032,7 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
           ..write('updateAt: $updateAt, ')
+          ..write('syncModifiedAt: $syncModifiedAt, ')
           ..write('deletedAt: $deletedAt')
           ..write(')'))
         .toString();
@@ -955,6 +1051,7 @@ class Note extends DataClass implements Insertable<Note> {
     lock,
     createAt,
     updateAt,
+    syncModifiedAt,
     deletedAt,
   );
   @override
@@ -972,6 +1069,7 @@ class Note extends DataClass implements Insertable<Note> {
           other.lock == this.lock &&
           other.createAt == this.createAt &&
           other.updateAt == this.updateAt &&
+          other.syncModifiedAt == this.syncModifiedAt &&
           other.deletedAt == this.deletedAt);
 }
 
@@ -987,6 +1085,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<String?> lock;
   final Value<int> createAt;
   final Value<int> updateAt;
+  final Value<int> syncModifiedAt;
   final Value<int?> deletedAt;
   final Value<int> rowid;
   const NotesCompanion({
@@ -1001,6 +1100,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.lock = const Value.absent(),
     this.createAt = const Value.absent(),
     this.updateAt = const Value.absent(),
+    this.syncModifiedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1016,6 +1116,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.lock = const Value.absent(),
     required int createAt,
     required int updateAt,
+    this.syncModifiedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -1036,6 +1137,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<String>? lock,
     Expression<int>? createAt,
     Expression<int>? updateAt,
+    Expression<int>? syncModifiedAt,
     Expression<int>? deletedAt,
     Expression<int>? rowid,
   }) {
@@ -1051,6 +1153,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (lock != null) 'lock': lock,
       if (createAt != null) 'create_at': createAt,
       if (updateAt != null) 'update_at': updateAt,
+      if (syncModifiedAt != null) 'sync_modified_at': syncModifiedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1068,6 +1171,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Value<String?>? lock,
     Value<int>? createAt,
     Value<int>? updateAt,
+    Value<int>? syncModifiedAt,
     Value<int?>? deletedAt,
     Value<int>? rowid,
   }) {
@@ -1083,6 +1187,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       lock: lock ?? this.lock,
       createAt: createAt ?? this.createAt,
       updateAt: updateAt ?? this.updateAt,
+      syncModifiedAt: syncModifiedAt ?? this.syncModifiedAt,
       deletedAt: deletedAt ?? this.deletedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -1124,6 +1229,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     if (updateAt.present) {
       map['update_at'] = Variable<int>(updateAt.value);
     }
+    if (syncModifiedAt.present) {
+      map['sync_modified_at'] = Variable<int>(syncModifiedAt.value);
+    }
     if (deletedAt.present) {
       map['deleted_at'] = Variable<int>(deletedAt.value);
     }
@@ -1147,6 +1255,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('lock: $lock, ')
           ..write('createAt: $createAt, ')
           ..write('updateAt: $updateAt, ')
+          ..write('syncModifiedAt: $syncModifiedAt, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -2627,6 +2736,7 @@ typedef $$NotebooksTableCreateCompanionBuilder = NotebooksCompanion Function({
   Value<String?> lock,
   required int createAt,
   required int updateAt,
+  Value<int> syncModifiedAt,
   Value<int> rowid,
 });
 typedef $$NotebooksTableUpdateCompanionBuilder = NotebooksCompanion Function({
@@ -2637,6 +2747,7 @@ typedef $$NotebooksTableUpdateCompanionBuilder = NotebooksCompanion Function({
   Value<String?> lock,
   Value<int> createAt,
   Value<int> updateAt,
+  Value<int> syncModifiedAt,
   Value<int> rowid,
 });
 
@@ -2705,6 +2816,11 @@ class $$NotebooksTableFilterComposer
 
   ColumnFilters<int> get updateAt => $composableBuilder(
     column: $table.updateAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncModifiedAt => $composableBuilder(
+    column: $table.syncModifiedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2777,6 +2893,11 @@ class $$NotebooksTableOrderingComposer
     column: $table.updateAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get syncModifiedAt => $composableBuilder(
+    column: $table.syncModifiedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$NotebooksTableAnnotationComposer
@@ -2808,6 +2929,11 @@ class $$NotebooksTableAnnotationComposer
 
   GeneratedColumn<int> get updateAt =>
       $composableBuilder(column: $table.updateAt, builder: (column) => column);
+
+  GeneratedColumn<int> get syncModifiedAt => $composableBuilder(
+    column: $table.syncModifiedAt,
+    builder: (column) => column,
+  );
 
   Expression<T> notesRefs<T extends Object>(
     Expression<T> Function($$NotesTableAnnotationComposer a) f,
@@ -2870,6 +2996,7 @@ class $$NotebooksTableTableManager
                 Value<String?> lock = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
                 Value<int> updateAt = const Value.absent(),
+                Value<int> syncModifiedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NotebooksCompanion(
                 id: id,
@@ -2879,6 +3006,7 @@ class $$NotebooksTableTableManager
                 lock: lock,
                 createAt: createAt,
                 updateAt: updateAt,
+                syncModifiedAt: syncModifiedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2890,6 +3018,7 @@ class $$NotebooksTableTableManager
                 Value<String?> lock = const Value.absent(),
                 required int createAt,
                 required int updateAt,
+                Value<int> syncModifiedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NotebooksCompanion.insert(
                 id: id,
@@ -2899,6 +3028,7 @@ class $$NotebooksTableTableManager
                 lock: lock,
                 createAt: createAt,
                 updateAt: updateAt,
+                syncModifiedAt: syncModifiedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -2966,6 +3096,7 @@ typedef $$NotesTableCreateCompanionBuilder = NotesCompanion Function({
   Value<String?> lock,
   required int createAt,
   required int updateAt,
+  Value<int> syncModifiedAt,
   Value<int?> deletedAt,
   Value<int> rowid,
 });
@@ -2981,6 +3112,7 @@ typedef $$NotesTableUpdateCompanionBuilder = NotesCompanion Function({
   Value<String?> lock,
   Value<int> createAt,
   Value<int> updateAt,
+  Value<int> syncModifiedAt,
   Value<int?> deletedAt,
   Value<int> rowid,
 });
@@ -3080,6 +3212,11 @@ class $$NotesTableFilterComposer extends Composer<_$AppDb, $NotesTable> {
 
   ColumnFilters<int> get updateAt => $composableBuilder(
     column: $table.updateAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncModifiedAt => $composableBuilder(
+    column: $table.syncModifiedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3195,6 +3332,11 @@ class $$NotesTableOrderingComposer extends Composer<_$AppDb, $NotesTable> {
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get syncModifiedAt => $composableBuilder(
+    column: $table.syncModifiedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get deletedAt => $composableBuilder(
     column: $table.deletedAt,
     builder: (column) => ColumnOrderings(column),
@@ -3263,6 +3405,11 @@ class $$NotesTableAnnotationComposer extends Composer<_$AppDb, $NotesTable> {
 
   GeneratedColumn<int> get updateAt =>
       $composableBuilder(column: $table.updateAt, builder: (column) => column);
+
+  GeneratedColumn<int> get syncModifiedAt => $composableBuilder(
+    column: $table.syncModifiedAt,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get deletedAt =>
       $composableBuilder(column: $table.deletedAt, builder: (column) => column);
@@ -3355,6 +3502,7 @@ class $$NotesTableTableManager
                 Value<String?> lock = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
                 Value<int> updateAt = const Value.absent(),
+                Value<int> syncModifiedAt = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NotesCompanion(
@@ -3369,6 +3517,7 @@ class $$NotesTableTableManager
                 lock: lock,
                 createAt: createAt,
                 updateAt: updateAt,
+                syncModifiedAt: syncModifiedAt,
                 deletedAt: deletedAt,
                 rowid: rowid,
               ),
@@ -3385,6 +3534,7 @@ class $$NotesTableTableManager
                 Value<String?> lock = const Value.absent(),
                 required int createAt,
                 required int updateAt,
+                Value<int> syncModifiedAt = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NotesCompanion.insert(
@@ -3399,6 +3549,7 @@ class $$NotesTableTableManager
                 lock: lock,
                 createAt: createAt,
                 updateAt: updateAt,
+                syncModifiedAt: syncModifiedAt,
                 deletedAt: deletedAt,
                 rowid: rowid,
               ),

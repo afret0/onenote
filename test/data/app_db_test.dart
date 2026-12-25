@@ -264,6 +264,53 @@ void main() {
         note.id);
   });
 
+  test('v11 迁移回填 syncModifiedAt 供段日志游标推送', () async {
+    final legacy = NativeDatabase.memory(setup: (raw) {
+      raw.execute('CREATE TABLE notebooks (id TEXT NOT NULL PRIMARY KEY, '
+          'name TEXT NOT NULL, color INTEGER NOT NULL DEFAULT 4287837674, '
+          'sort_key INTEGER NULL, lock TEXT NULL, '
+          'create_at INTEGER NOT NULL, update_at INTEGER NOT NULL, '
+          "type TEXT NOT NULL DEFAULT 'normal')");
+      raw.execute('CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, '
+          'notebook_id TEXT NOT NULL REFERENCES notebooks (id), '
+          'title TEXT NOT NULL, content TEXT NOT NULL, '
+          "format TEXT NOT NULL DEFAULT 'markdown', "
+          "asset_refs TEXT NOT NULL DEFAULT '', "
+          "heading_index TEXT NOT NULL DEFAULT '', "
+          'sort_key INTEGER NULL, lock TEXT NULL, '
+          'create_at INTEGER NOT NULL, update_at INTEGER NOT NULL, '
+          'deleted_at INTEGER NULL)');
+      raw.execute('CREATE TABLE note_versions (id TEXT NOT NULL PRIMARY KEY, '
+          'note_id TEXT NOT NULL REFERENCES notes (id), '
+          'title TEXT NOT NULL, content TEXT NOT NULL, '
+          "asset_refs TEXT NOT NULL DEFAULT '', "
+          'create_at INTEGER NOT NULL)');
+      raw.execute('CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, '
+          'value TEXT NOT NULL)');
+      raw.execute('CREATE TABLE sync_state (id TEXT NOT NULL PRIMARY KEY, '
+          'kind TEXT NOT NULL, base_json TEXT NOT NULL, '
+          'synced_at INTEGER NOT NULL)');
+      raw.execute('CREATE TABLE sync_conflicts (note_id TEXT NOT NULL '
+          'PRIMARY KEY, json TEXT NOT NULL, create_at INTEGER NOT NULL)');
+      raw.execute('CREATE TABLE tombstones (id TEXT NOT NULL PRIMARY KEY, '
+          'kind TEXT NOT NULL, deleted_at INTEGER NOT NULL)');
+      raw.execute("INSERT INTO notebooks (id, name, create_at, update_at) "
+          "VALUES ('nb', 'work', 100, 100)");
+      raw.execute("INSERT INTO notes (id, notebook_id, title, content, "
+          'create_at, update_at, deleted_at) '
+          "VALUES ('n1', 'nb', 'live', 'body', 200, 200, NULL), "
+          "('n2', 'nb', 'trashed', 'body', 150, 150, 300)");
+      raw.execute('PRAGMA user_version = 10');
+    });
+    final migrated = AppDb(legacy, clock: () => now);
+    addTearDown(migrated.close);
+    expect(await migrated.maxSyncModifiedAt(), 300);
+    final changed = await migrated.notesChangedAfter(199);
+    expect(changed.map((n) => n.id), containsAll(['n1', 'n2']));
+    expect(await migrated.notesChangedAfter(300, afterId: 'n2'), isEmpty);
+    expect((await migrated.findNote('n1'))!.updateAt, 200);
+  });
+
   test('attachment refs cover live notes, trash and history versions', () async {
     final idA = 'a' * 64;
     final idB = 'b' * 64;

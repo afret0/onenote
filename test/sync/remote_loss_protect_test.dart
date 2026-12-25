@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -8,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/state/app_state.dart';
 import 'package:onenote/sync/sync_engine.dart';
-import 'package:onenote/sync/sync_manifest.dart';
+import 'package:onenote/sync/seg_record.dart';
 import 'package:onenote/ui/sync_settings_page.dart';
 import 'package:onenote/ui/theme.dart';
 
@@ -48,16 +47,12 @@ void main() {
     return note.id;
   }
 
-  Future<void> bumpRemoteUpdateAt(String noteId) async {
-    final json = jsonDecode(utf8.decode(remote.objects['manifest.json']!))
-        as Map<String, dynamic>;
-    for (final item in (json['notes'] as List)) {
-      final map = item as Map<String, dynamic>;
-      if (map['id'] == noteId) {
-        map['updateAt'] = (map['updateAt'] as int) + 5000;
-      }
+  Future<String> deviceOf(AppDb db) => db.deviceId();
+
+  Future<void> clearRemote() async {
+    for (final key in remote.objects.keys.toList()) {
+      remote.objects.remove(key);
     }
-    await remote.write('manifest.json', utf8.encode(jsonEncode(json)));
   }
 
   setUp(() {
@@ -95,50 +90,48 @@ void main() {
     expect(ea.lossProtect, isTrue);
   });
 
-  test('远端正文缺失保护开启不触碰本地笔记', () async {
+  test('保护开启远端基线缺失新设备本轮不建库, 恢复后可拉取', () async {
     final a = await newDb('device-A');
     final ea = await engineFor(a);
     final noteId = await seedNote(a, ea);
-
-    remote.objects.remove(contentFileOf(noteId));
-    await bumpRemoteUpdateAt(noteId);
-    final outcome = await ea.requestSync('remote-body-loss');
-    expect(outcome.ok, isTrue);
-    final note = await a.findNote(noteId);
-    expect(note, isNotNull);
-    expect(note!.content, 'important content');
-  });
-
-  test('保护关闭远端正文缺失按空内容同步到本地', () async {
-    final a = await newDb('device-A');
-    final ea = await engineFor(a);
-    final noteId = await seedNote(a, ea);
-
-    await a.setSetting(AppDb.syncLossProtectKey, '0');
-    await ea.reloadConfig();
-    remote.objects.remove(contentFileOf(noteId));
-    await bumpRemoteUpdateAt(noteId);
-    final outcome = await ea.requestSync('remote-body-loss-unprotected');
-    expect(outcome.ok, isTrue);
-    expect((await a.findNote(noteId))!.content, '');
-  });
-
-  test('新设备遇远端正文缺失本轮不建空笔记, 恢复后可拉取', () async {
-    final a = await newDb('device-A');
-    final ea = await engineFor(a);
-    final noteId = await seedNote(a, ea);
-    final body = remote.objects.remove(contentFileOf(noteId))!;
+    final deviceA = await deviceOf(a);
+    final baselineKey = SegLayout.baselineKey(deviceA, 1);
+    final body = remote.objects.remove(baselineKey)!;
 
     final b = await newDb('device-B');
     final eb = await engineFor(b);
-    final outcome = await eb.requestSync('pull-with-missing-body');
-    expect(outcome.ok, isTrue);
+    final outcome = await eb.requestSync('pull-with-missing-baseline');
+    expect(outcome.ok, isFalse);
+    expect(outcome.error, contains('缺失'));
     expect(await b.listAllNotes(), isEmpty);
 
-    await remote.write(contentFileOf(noteId), body);
-    final retry = await eb.requestSync('pull-after-restore');
-    expect(retry.ok, isTrue);
+    await remote.write(baselineKey, body);
+    final retry = await eb.requestSync('pull-after-restore', force: true);
+    expect(retry.ok, isTrue, reason: retry.error);
     expect((await b.findNote(noteId))!.content, 'important content');
+  });
+
+  test('保护关闭远端段缺失按可用数据重建', () async {
+    final a = await newDb('device-A');
+    final ea = await engineFor(a);
+    final firstId = await seedNote(a, ea);
+    final deviceA = await deviceOf(a);
+    now += 1000;
+    final notebooks = await a.listNotebooks();
+    final second = await a.createNote(notebooks.first.id,
+        title: 'second', content: 'second body');
+    now += 1000;
+    expect((await ea.requestSync('seed-second')).ok, isTrue);
+    remote.objects.remove(SegLayout.segmentKey(deviceA, 2));
+
+    final b = await newDb('device-B');
+    await b.setSetting(AppDb.syncLossProtectKey, '0');
+    final eb = await engineFor(b);
+    await eb.reloadConfig();
+    final outcome = await eb.requestSync('pull-with-missing-segment');
+    expect(outcome.ok, isTrue, reason: outcome.error);
+    expect((await b.findNote(firstId))!.content, 'important content');
+    expect(await b.findNote(second.id), isNull);
   });
 
   test('保护开启空远端拒绝重建本地保持原样', () async {
@@ -146,7 +139,7 @@ void main() {
     final ea = await engineFor(a);
     await seedNote(a, ea);
 
-    await remote.write('manifest.json', utf8.encode('{}'));
+    await clearRemote();
     final outcome = await ea.rebuildFromRemote();
     expect(outcome.error, contains('远端丢失保护'));
     expect(await a.listAllNotes(), hasLength(1));
@@ -160,17 +153,18 @@ void main() {
 
     await a.setSetting(AppDb.syncLossProtectKey, '0');
     await ea.reloadConfig();
-    await remote.write('manifest.json', utf8.encode('{}'));
+    await clearRemote();
     final outcome = await ea.rebuildFromRemote();
     expect(outcome.error, isNull);
     expect(await a.listAllNotes(), isEmpty);
     expect(await a.listNotebooks(), isEmpty);
   });
 
-  test('保护开启重建遇正文缺失先校验后拒绝不清库', () async {
+  test('保护开启重建遇段缺失先校验后拒绝不清库', () async {
     final a = await newDb('device-A');
     final ea = await engineFor(a);
     final noteId = await seedNote(a, ea);
+    final deviceA = await deviceOf(a);
     now += 1000;
     final notebooks = await a.listNotebooks();
     final kept = await a.createNote(notebooks.first.id,
@@ -178,17 +172,18 @@ void main() {
     now += 1000;
     await ea.requestSync('seed-second');
 
-    remote.objects.remove(contentFileOf(noteId));
+    remote.objects.remove(SegLayout.segmentKey(deviceA, 2));
     final outcome = await ea.rebuildFromRemote();
-    expect(outcome.error, contains('正文缺失'));
+    expect(outcome.error, contains('缺失'));
     expect((await a.findNote(noteId))!.content, 'important content');
     expect((await a.findNote(kept.id))!.content, 'kept body');
   });
 
-  test('保护关闭重建遇正文缺失按空内容继续', () async {
+  test('保护关闭重建遇段缺失跳过缺失段继续', () async {
     final a = await newDb('device-A');
     final ea = await engineFor(a);
     final noteId = await seedNote(a, ea);
+    final deviceA = await deviceOf(a);
     now += 1000;
     final notebooks = await a.listNotebooks();
     final kept = await a.createNote(notebooks.first.id,
@@ -198,11 +193,11 @@ void main() {
 
     await a.setSetting(AppDb.syncLossProtectKey, '0');
     await ea.reloadConfig();
-    remote.objects.remove(contentFileOf(noteId));
+    remote.objects.remove(SegLayout.segmentKey(deviceA, 2));
     final outcome = await ea.rebuildFromRemote();
     expect(outcome.error, isNull);
-    expect((await a.findNote(noteId))!.content, '');
-    expect((await a.findNote(kept.id))!.content, 'kept body');
+    expect((await a.findNote(noteId))!.content, 'important content');
+    expect(await a.findNote(kept.id), isNull);
   });
 
   testWidgets('同步设置页远端丢失保护开关关闭需确认开启即生效', (tester) async {

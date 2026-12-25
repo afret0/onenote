@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -6,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/state/app_state.dart';
-import 'package:onenote/sync/sync_manifest.dart';
+import '../sync/seg_remote_reader.dart';
 
 import '../sync/fake_remote_store.dart';
 
@@ -65,8 +64,7 @@ void main() {
     expect(saved, isTrue);
     await stateB.syncNow('settle-push');
     expect((await dbB.getNote(note.id)).content, 'L1\nl2\nl3\nL4\n');
-    expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
-        'L1\nl2\nl3\nL4\n');
+    expect(remoteNoteContent(remote, note.id), 'L1\nl2\nl3\nL4\n');
   });
 
   test('保存时远端已改同行进入冲突裁决而不是覆盖远端', () async {
@@ -85,8 +83,7 @@ void main() {
     await stateB.saveNote(note.id, 'doc', 'head\nlocal X\ntail\n');
     await stateB.syncNow('settle-conflict');
     expect(stateB.sync.conflictIds, contains(note.id));
-    expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
-        'head\nremote X\ntail\n');
+    expect(remoteNoteContent(remote, note.id), 'head\nremote X\ntail\n');
     final payload = await stateB.conflictPayload(note.id);
     expect(payload, isNotNull);
     expect((payload!['remoteMeta'] as Map)['deviceName'], 'device-A');
@@ -94,8 +91,7 @@ void main() {
     now += 1000;
     await stateB.resolveConflict(note.id, [true]);
     expect((await dbB.getNote(note.id)).content, 'head\nlocal X\ntail\n');
-    expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
-        'head\nlocal X\ntail\n');
+    expect(remoteNoteContent(remote, note.id), 'head\nlocal X\ntail\n');
   });
 
   test('编辑期间远端删除笔记保存时按本地改动复活', () async {
@@ -116,10 +112,8 @@ void main() {
     expect(saved, isTrue);
     expect((await dbB.getNote(note.id)).content, 'edited after delete\n');
     await stateB.syncNow('settle-resurrect');
-    final manifest =
-        SyncManifest.decode(utf8.decode(remote.objects['manifest.json']!));
-    expect(manifest.notes.containsKey(note.id), isTrue);
-    expect(manifest.tombstones.containsKey(note.id), isFalse);
+    expect(remoteHasLiveNote(remote, note.id), isTrue);
+    expect(remoteNoteTombstoned(remote, note.id), isFalse);
   });
 
   test('远端故障时保存照常落库离线可用', () async {

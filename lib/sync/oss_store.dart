@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import 'package:xml/xml.dart';
 
 import '../data/app_db.dart';
 import 'remote_store.dart';
+import 'seg_record.dart';
 
 class OssStore implements RemoteStore {
   OssStore({
@@ -146,5 +148,93 @@ class OssStore implements RemoteStore {
     developer.log(
         'fail, OSS 删除失败, path: $path, status: ${response.statusCode}');
     throw StateError('oss delete $path: ${response.statusCode}');
+  }
+
+  @override
+  Future<List<String>> listDevices() async {
+    final keys = await _listAll('${SegLayout.devicesRoot}/');
+    final ids = <String>{};
+    for (final key in keys) {
+      final parts = key.split('/');
+      if (parts.length >= 2) {
+        ids.add(parts[1]);
+      }
+    }
+    return ids.toList()..sort();
+  }
+
+  @override
+  Future<List<String>> listBlobs() async {
+    final keys = await _listAll('${SegLayout.blobsRoot}/');
+    return keys.map((key) => key.split('/').last).toList()..sort();
+  }
+
+  @override
+  Future<List<String>> listKeys(String prefix) => _listAll(prefix);
+
+  Future<List<String>> _listAll(String relativePrefix) async {
+    final fullPrefix = '$prefix/$relativePrefix';
+    final out = <String>[];
+    String? marker;
+    while (true) {
+      final date = httpDate(_clock());
+      final query = <String, String>{
+        'prefix': fullPrefix,
+        'max-keys': '1000',
+        'marker': ?marker,
+      };
+      final uri = Uri.parse('https://$bucket.${_host()}')
+          .replace(queryParameters: query);
+      final resource = '/$bucket/';
+      final payload = 'GET\n\n\n$date\n$resource';
+      final mac = Hmac(sha1, utf8.encode(accessKeySecret));
+      final sig = base64Encode(mac.convert(utf8.encode(payload)).bytes);
+      final response = await _client.get(uri, headers: {
+        'Date': date,
+        'Authorization': 'OSS $accessKeyId:$sig',
+      }).timeout(AppDb.syncRequestTimeout);
+      if (response.statusCode == 404) {
+        return out;
+      }
+      if (response.statusCode != 200) {
+        developer.log(
+            'fail, OSS 列举失败, prefix: $relativePrefix, status: ${response.statusCode}');
+        throw StateError('oss list $relativePrefix: ${response.statusCode}');
+      }
+      final doc = XmlDocument.parse(utf8.decode(response.bodyBytes));
+      String? nextMarker;
+      var truncated = false;
+      for (final node in doc.rootElement.childElements) {
+        switch (node.name.local) {
+          case 'Contents':
+            final key = node.getElement('Key')?.innerText;
+            if (key != null && key.startsWith(fullPrefix)) {
+              final relative = key.substring(prefix.length + 1);
+              if (relative.isNotEmpty) {
+                out.add(relative);
+              }
+              nextMarker = key;
+            }
+          case 'IsTruncated':
+            truncated = node.innerText.trim() == 'true';
+          case 'NextMarker':
+            nextMarker = node.innerText.trim();
+        }
+      }
+      if (!truncated || nextMarker == null || nextMarker.isEmpty) {
+        return out..sort();
+      }
+      marker = nextMarker;
+    }
+  }
+
+  String _host() {
+    var host = endpoint.trim();
+    if (host.startsWith('http://')) {
+      host = host.substring(7);
+    } else if (host.startsWith('https://')) {
+      host = host.substring(8);
+    }
+    return host.replaceAll(RegExp(r'/+$'), '');
   }
 }

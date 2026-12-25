@@ -7,11 +7,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:onenote/data/app_db.dart';
 import 'package:onenote/data/attachment_store.dart';
+import 'package:onenote/sync/manifest_engine.dart';
+import 'package:onenote/sync/seg_record.dart';
 import 'package:onenote/sync/sync_engine.dart';
-import 'package:onenote/sync/sync_manifest.dart';
-import 'package:onenote/sync/remote_store.dart';
 
 import 'fake_remote_store.dart';
+import 'seg_remote_reader.dart';
 
 class _Device {
   _Device(this.db, this.attachments, this.engine, this.attachDir);
@@ -30,19 +31,17 @@ class _Device {
 
 class _GatedStore extends FakeRemoteStore {
   Completer<void>? gate;
-  int manifestReads = 0;
+  int deviceLists = 0;
 
   @override
-  Future<RemoteReadResult> read(String path, {String? ifNoneMatch}) async {
-    if (path == SyncEngine.manifestFile) {
-      manifestReads++;
-      final g = gate;
-      gate = null;
-      if (g != null) {
-        await g.future;
-      }
+  Future<List<String>> listDevices() async {
+    deviceLists++;
+    final g = gate;
+    gate = null;
+    if (g != null) {
+      await g.future;
     }
-    return super.read(path, ifNoneMatch: ifNoneMatch);
+    return super.listDevices();
   }
 }
 
@@ -80,7 +79,7 @@ void main() {
     devices.clear();
   });
 
-  test('首次同步上传全部内容, 二次同步零写零正文下载', () async {
+  test('首次同步存量迁成基线, 二次同步零写零段下载', () async {
     final a = await newDevice('device-A');
     final notebook = await a.db.createNotebook('work');
     now += 1000;
@@ -89,9 +88,10 @@ void main() {
 
     final first = await a.engine.requestSync('test-first');
     expect(first.ok, isTrue);
-    expect(first.uploadedNotes, 1);
-    expect(remote.objects.keys,
-        containsAll(['manifest.json', contentFileOf(note.id)]));
+    expect(remoteHasLiveNote(remote, note.id), isTrue);
+    expect(remoteNoteContent(remote, note.id), 'hello sync');
+    expect(remoteHasLiveNotebook(remote, notebook.id), isTrue);
+    expect(remote.writeLog.where((k) => k.contains('/baseline-')), hasLength(1));
 
     remote.clearLogs();
     final second = await a.engine.requestSync('test-second');
@@ -99,7 +99,8 @@ void main() {
     expect(second.uploadedNotes, 0);
     expect(second.downloadedNotes, 0);
     expect(remote.writeLog, isEmpty);
-    expect(remote.readLog, ['manifest.json']);
+    expect(remote.readLog.where((k) => k.contains('seg-')), isEmpty);
+    expect(remote.readLog.where((k) => k.contains('/baseline-')), isEmpty);
   });
 
   test('零增量同步后引擎暴露远端笔记与笔记本计数', () async {
@@ -114,13 +115,13 @@ void main() {
     expect(a.engine.remoteNotebookCount, 1);
   });
 
-  test('只改一篇时只重传该篇正文与 manifest', () async {
+  test('只改一篇时只写一个段与 head, 段内只有该篇', () async {
     final a = await newDevice('device-A');
     final notebook = await a.db.createNotebook('work');
     now += 1000;
     final n1 = await a.db.createNote(notebook.id, title: 'a', content: 'aaa');
     now += 1000;
-    final n2 = await a.db.createNote(notebook.id, title: 'b', content: 'bbb');
+    await a.db.createNote(notebook.id, title: 'b', content: 'bbb');
     await a.engine.requestSync('seed');
     remote.clearLogs();
 
@@ -128,9 +129,15 @@ void main() {
     await a.db.saveNote(n1.id, 'a', 'aaa edited');
     final outcome = await a.engine.requestSync('incremental');
     expect(outcome.uploadedNotes, 1);
-    expect(remote.writeLog,
-        unorderedEquals([contentFileOf(n1.id), 'manifest.json']));
-    expect(remote.writeLog.contains(contentFileOf(n2.id)), isFalse);
+    expect(remote.writeLog, hasLength(2));
+    expect(remote.writeLog.where((k) => k.endsWith('.jsonl')), hasLength(1));
+    expect(remote.writeLog.where((k) => k.endsWith('head.json')), hasLength(1));
+    final segKey =
+        remote.writeLog.firstWhere((k) => k.endsWith('.jsonl'));
+    final records =
+        SegLayout.decodeSegment(utf8.decode(remote.objects[segKey]!));
+    expect(records.map((r) => r.id), [n1.id]);
+    expect(records.single.payload['content'], 'aaa edited');
   });
 
   test('同步进行中远端故障本地数据不动', () async {
@@ -147,24 +154,21 @@ void main() {
     expect(a.engine.lastError, isNotNull);
   });
 
-  test('远端 manifest 为空但本地有数据绝不清本地并重建远端', () async {
+  test('远端设备目录整体丢失但本地有数据绝不清本地并反向重建远端', () async {
     final a = await newDevice('device-A');
     final notebook = await a.db.createNotebook('work');
     now += 1000;
     final note = await a.db.createNote(notebook.id, title: 't', content: 'data');
     await a.engine.requestSync('seed');
-    remote.objects['manifest.json'] =
-        Uint8List.fromList(utf8.encode(SyncManifest().encode()));
-    remote.etags['manifest.json'] = 'etag-empty-override';
+    remote.objects.clear();
+    remote.etags.clear();
 
     final outcome = await a.engine.requestSync('empty-remote');
     expect(outcome.ok, isTrue);
     expect(await a.db.listNotebooks(), hasLength(1));
     expect(await a.db.listAllNotes(), hasLength(1));
-    final rebuilt = SyncManifest.decode(
-        utf8.decode(remote.objects['manifest.json']!));
-    expect(rebuilt.notes.containsKey(note.id), isTrue);
-    expect(rebuilt.notebooks.containsKey(notebook.id), isTrue);
+    expect(remoteHasLiveNote(remote, note.id), isTrue);
+    expect(remoteHasLiveNotebook(remote, notebook.id), isTrue);
   });
 
   test('双设备增量拉取只下载改动笔记', () async {
@@ -188,7 +192,7 @@ void main() {
     final pullB2 = await b.engine.requestSync('pull-B2');
     expect(pullB2.downloadedNotes, 1);
     expect((await b.db.getNote(n1.id)).content, 'v2');
-    expect(remote.readLog.where((p) => p.startsWith('notes/')).length, 1);
+    expect(remote.readLog.where((p) => p.contains('seg-')).length, 1);
   });
 
   test('远端删除墓碑传播到本地', () async {
@@ -205,7 +209,7 @@ void main() {
     await a.db.addTombstoneAt(note.id, AppDb.syncKindNote, now);
     final push = await a.engine.requestSync('push-delete');
     expect(push.ok, isTrue);
-    expect(remote.objects.containsKey(contentFileOf(note.id)), isFalse);
+    expect(remoteNoteTombstoned(remote, note.id), isTrue);
 
     await b.engine.requestSync('pull-delete');
     expect(await b.db.findNote(note.id), isNull);
@@ -232,10 +236,8 @@ void main() {
     expect(outcome.ok, isTrue);
     expect((await b.db.getNote(note.id)).content, 'local edit after delete');
 
-    final manifest = SyncManifest.decode(
-        utf8.decode(remote.objects['manifest.json']!));
-    expect(manifest.notes.containsKey(note.id), isTrue);
-    expect(manifest.tombstones.containsKey(note.id), isFalse);
+    expect(remoteHasLiveNote(remote, note.id), isTrue);
+    expect(remoteNoteTombstoned(remote, note.id), isFalse);
     await a.engine.requestSync('pull-resurrect');
     expect((await a.db.getNote(note.id)).content, 'local edit after delete');
   });
@@ -259,8 +261,7 @@ void main() {
     expect(outcome.ok, isTrue);
     expect(outcome.conflicts, 0);
     expect((await a.db.getNote(note.id)).content, 'L1\nl2\nl3\nL4\n');
-    expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
-        'L1\nl2\nl3\nL4\n');
+    expect(remoteNoteContent(remote, note.id), 'L1\nl2\nl3\nL4\n');
   });
 
   test('同行双端改动记录冲突, 裁决后合并推送', () async {
@@ -282,15 +283,13 @@ void main() {
     expect(outcome.conflicts, 1);
     expect(a.engine.conflictIds, contains(note.id));
     expect((await a.db.getNote(note.id)).content, 'head\nlocal version\ntail\n');
-    expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
-        'head\nremote version\ntail\n');
+    expect(remoteNoteContent(remote, note.id), 'head\nremote version\ntail\n');
 
     now += 1000;
     await a.engine.resolveConflict(note.id, [false]);
     expect(await a.db.getConflict(note.id), isNull);
     expect((await a.db.getNote(note.id)).content, 'head\nremote version\ntail\n');
-    expect(utf8.decode(remote.objects[contentFileOf(note.id)]!),
-        'head\nremote version\ntail\n');
+    expect(remoteNoteContent(remote, note.id), 'head\nremote version\ntail\n');
   });
 
   test('附件内容寻址增量同步：已存在不重传, 缺失才下载', () async {
@@ -304,7 +303,7 @@ void main() {
         title: 'with asset', content: '![pic](onenote-asset://$assetId)');
     final first = await a.engine.requestSync('seed-asset');
     expect(first.uploadedAssets, 1);
-    expect(remote.objects.containsKey(assetFileOf(assetId)), isTrue);
+    expect(remote.objects.containsKey(SegLayout.blobKey(assetId)), isTrue);
 
     final pull = await b.engine.requestSync('pull-asset');
     expect(pull.downloadedAssets, 1);
@@ -318,7 +317,7 @@ void main() {
         'text only change ![pic](onenote-asset://$assetId)');
     final second = await a.engine.requestSync('reuse-asset');
     expect(second.uploadedAssets, 0);
-    expect(remote.writeLog.contains(assetFileOf(assetId)), isFalse);
+    expect(remote.writeLog.contains(SegLayout.blobKey(assetId)), isFalse);
   });
 
   test('以远端为准重建：丢弃本地按远端恢复', () async {
@@ -342,7 +341,7 @@ void main() {
     expect(await b.db.listAllNotes(), hasLength(1));
   });
 
-  test('远端无 manifest 时重建被拒绝且本地保留', () async {
+  test('远端无任何设备数据时重建被拒绝且本地保留', () async {
     final b = await newDevice('device-B');
     final localOnly = await b.db.createNotebook('mine');
     now += 1000;
@@ -402,13 +401,13 @@ void main() {
     store.gate = gate;
     final first = engine.requestSync('afterWrite:saveNote');
     await Future<void>.delayed(Duration.zero);
-    expect(store.manifestReads, 1);
+    expect(store.deviceLists, 1);
     final others = [
       for (var i = 0; i < 4; i++) engine.requestSync('afterWrite:saveNote'),
     ];
     gate.complete();
     await Future.wait([first, ...others]);
-    expect(store.manifestReads, 2);
+    expect(store.deviceLists, 2);
     engine.dispose();
     await db.close();
   });
@@ -457,5 +456,142 @@ void main() {
     expect(maintenance, 1);
     engine.dispose();
     await db.close();
+  });
+
+  test('旧版 manifest 远端升级后一次性导入, 之后不再读 manifest', () async {
+    final legacyDb = AppDb(NativeDatabase.memory(), clock: () => now);
+    await legacyDb.setSetting(AppDb.syncDeviceNameKey, 'device-Legacy');
+    final legacyEngine = SyncManifestEngine(legacyDb, storeOverride: remote);
+    await legacyEngine.init();
+    final notebook = await legacyDb.createNotebook('work');
+    now += 1000;
+    final note = await legacyDb.createNote(notebook.id,
+        title: 'old', content: 'legacy body');
+    expect((await legacyEngine.requestSync('legacy-push')).ok, isTrue);
+    legacyEngine.dispose();
+    await legacyDb.close();
+
+    final b = await newDevice('device-B');
+    expect((await b.engine.requestSync('upgrade-pull')).ok, isTrue);
+    expect((await b.db.findNote(note.id))!.content, 'legacy body');
+    expect(remoteHasLiveNotebook(remote, notebook.id), isTrue);
+
+    remote.clearLogs();
+    expect((await b.engine.requestSync('steady')).ok, isTrue);
+    expect(remote.readLog.where((p) => p == 'manifest.json'), isEmpty);
+    expect(remote.writeLog.where((p) => p == 'manifest.json'), isEmpty);
+  });
+
+  test('离线超出保留窗口按基线重建补齐全部笔记', () async {
+    final a = await newDevice('device-A');
+    final notebook = await a.db.createNotebook('work');
+    now += 1000;
+    final ids = <String>[];
+    for (var i = 0; i < 5; i++) {
+      ids.add((await a.db.createNote(notebook.id,
+              title: 'n$i', content: 'body$i'))
+          .id);
+      now += 1000;
+      expect((await a.engine.requestSync('push$i')).ok, isTrue);
+    }
+    final b = await newDevice('device-B');
+    expect((await b.engine.requestSync('first-pull')).ok, isTrue);
+    expect(await b.db.listAllNotes(), hasLength(5));
+
+    final deviceA = await a.db.deviceId();
+    await b.db.setSetting('${AppDb.syncDeviceSeqPrefix}$deviceA', '1');
+    final head = SegLayout.decodeHead(
+        utf8.decode(remote.objects[SegLayout.headKey(deviceA)]!));
+    final latest = <String, SegRecord>{};
+    for (final record in allRemoteRecords(remote)) {
+      if (record.deviceId != deviceA) {
+        continue;
+      }
+      final prev = latest[record.key];
+      if (prev == null || record.winsOver(prev)) {
+        latest[record.key] = record;
+      }
+    }
+    for (final key in remote.objects.keys.toList()) {
+      if (key.startsWith('devices/$deviceA/') &&
+          key != SegLayout.headKey(deviceA)) {
+        remote.objects.remove(key);
+      }
+    }
+    await remote.write(
+        SegLayout.baselineKey(deviceA, head.latestSeq),
+        utf8.encode(
+            SegLayout.encodeBaseline(latest.values.toList(), now)));
+    await remote.write(
+        SegLayout.headKey(deviceA),
+        utf8.encode(SegLayout.encodeHead(SegHead(
+            latestSeq: head.latestSeq,
+            baselineSeq: head.latestSeq,
+            compactAt: now,
+            headVer: head.headVer + 1))));
+
+    final outcome = await b.engine.requestSync('after-compact');
+    expect(outcome.ok, isTrue, reason: outcome.error);
+    final notes = await b.db.listAllNotes();
+    expect(notes.map((n) => n.id), containsAll(ids));
+    for (var i = 0; i < 5; i++) {
+      expect((await b.db.findNote(ids[i]))!.content, 'body$i');
+    }
+  });
+
+  test('大数据量稳态同步只读设备列表与 head, 成本与总量无关', () async {
+    final a = await newDevice('device-A');
+    final notebook = await a.db.createNotebook('work');
+    now += 1000;
+    for (var i = 0; i < 150; i++) {
+      await a.db.createNote(notebook.id, title: 'n$i', content: 'body$i');
+    }
+    expect((await a.engine.requestSync('bulk-push')).ok, isTrue);
+    final b = await newDevice('device-B');
+    expect((await b.engine.requestSync('bulk-pull')).ok, isTrue);
+    expect(await b.db.listAllNotes(), hasLength(150));
+
+    remote.clearLogs();
+    expect((await a.engine.requestSync('a-steady')).ok, isTrue);
+    expect((await b.engine.requestSync('b-steady')).ok, isTrue);
+    expect(remote.writeLog, isEmpty);
+    expect(
+        remote.readLog.every(
+            (p) => p == 'LIST:devices/' || p.endsWith('/head.json')),
+        isTrue,
+        reason: '稳态不得读段/基线/正文: ${remote.readLog}');
+  });
+
+  test('拖动排序与回收站不改 updateAt 仍跨设备传播', () async {
+    final a = await newDevice('device-A');
+    final b = await newDevice('device-B');
+    final notebook = await a.db.createNotebook('work');
+    now += 1000;
+    final first = await a.db.createNote(notebook.id, title: 'a', content: 'aaa');
+    now += 1000;
+    final second =
+        await a.db.createNote(notebook.id, title: 'b', content: 'bbb');
+    expect((await a.engine.requestSync('seed')).ok, isTrue);
+    expect((await b.engine.requestSync('pull')).ok, isTrue);
+    final firstUpdateAt = (await a.db.getNote(first.id)).updateAt;
+    final secondUpdateAt = (await a.db.getNote(second.id)).updateAt;
+
+    now += 1000;
+    await a.db.reorderNote(second.id, 0);
+    await a.db.softDeleteNote(first.id);
+    expect((await a.db.getNote(second.id)).updateAt, secondUpdateAt);
+    expect((await a.engine.requestSync('reorder-trash')).ok, isTrue);
+
+    expect((await b.engine.requestSync('pull-reorder')).ok, isTrue);
+    final rows = await b.db.listNotes(notebookId: notebook.id);
+    expect(rows.map((n) => n.id), [second.id]);
+    expect((await b.db.findNote(second.id))!.updateAt, secondUpdateAt);
+    expect((await b.db.findNote(first.id))!.deletedAt, isNotNull);
+    expect((await b.db.getNote(first.id)).updateAt, firstUpdateAt);
+
+    remote.clearLogs();
+    expect((await a.engine.requestSync('a-steady')).ok, isTrue);
+    expect((await b.engine.requestSync('b-steady')).ok, isTrue);
+    expect(remote.writeLog, isEmpty);
   });
 }

@@ -36,6 +36,16 @@ class _HangingStore implements RemoteStore {
 
   @override
   Future<void> remove(String path) async {}
+
+  @override
+  Future<List<String>> listDevices() => release.future.then((_) => <String>[]);
+
+  @override
+  Future<List<String>> listBlobs() => release.future.then((_) => <String>[]);
+
+  @override
+  Future<List<String>> listKeys(String prefix) =>
+      release.future.then((_) => <String>[]);
 }
 
 void main() {

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -12,41 +11,23 @@ import '../data/content_cipher.dart';
 import '../data/password_lock.dart';
 import '../state/content_vault.dart';
 import 'diff3.dart';
-import 'oss_store.dart';
+import 'manifest_engine.dart';
 import 'remote_store.dart';
+import 'seg_record.dart';
 import 'sync_manifest.dart';
-import 'webdav_store.dart';
 
-class SyncOutcome {
-  const SyncOutcome({
-    required this.ran,
-    this.changedLocal = false,
-    this.uploadedNotes = 0,
-    this.downloadedNotes = 0,
-    this.uploadedAssets = 0,
-    this.downloadedAssets = 0,
-    this.conflicts = 0,
-    this.error,
-  });
-
-  final bool ran;
-  final bool changedLocal;
-  final int uploadedNotes;
-  final int downloadedNotes;
-  final int uploadedAssets;
-  final int downloadedAssets;
-  final int conflicts;
-  final String? error;
-
-  bool get ok => ran && error == null;
-}
+export 'manifest_engine.dart' show SyncOutcome;
 
 class SyncEngine extends ChangeNotifier {
   SyncEngine(this.db,
       {AttachmentStore? Function()? attachments,
       this.storeOverride,
       this.vault})
-      : _attachments = attachments ?? (() => null);
+      : _attachments = attachments ?? (() => null),
+        legacy = SyncManifestEngine(db,
+            attachments: attachments, storeOverride: storeOverride, vault: vault) {
+    SyncManifestEngine.storeOverrideForTest = storeOverrideForTest;
+  }
 
   final AppDb db;
   final AttachmentStore? Function() _attachments;
@@ -54,23 +35,22 @@ class SyncEngine extends ChangeNotifier {
   static RemoteStore? storeOverrideForTest;
   final ContentVault? vault;
   Future<void> Function()? onMaintenance;
+  final SyncManifestEngine legacy;
 
-  static const manifestFile = 'manifest.json';
+  static const manifestFile = SyncManifestEngine.manifestFile;
 
-  bool syncing = false;
+  bool get syncing => _ownSyncing || legacy.syncing;
+  bool _ownSyncing = false;
   String? lastError;
-  final Set<String> _staleBodyBusy = {};
-  final Set<String> _assetRefetchBusy = {};
   int? lastSyncAt;
   int remoteNoteCount = 0;
   int remoteNotebookCount = 0;
-  int pollMinutes = 0;
-  bool lossProtect = true;
+  int get pollMinutes => legacy.pollMinutes;
+  bool get lossProtect => legacy.lossProtect;
   Set<String> conflictIds = {};
 
   RemoteStore? _store;
   String? _storeFingerprint;
-  Timer? _pollTimer;
   Future<SyncOutcome>? _inFlight;
   Future<SyncOutcome>? _followUp;
   bool _followUpRequested = false;
@@ -83,307 +63,125 @@ class SyncEngine extends ChangeNotifier {
   bool get inFailureBackoff => db.clock() < _backoffUntilMs;
 
   Future<void> init() async {
+    legacy.onOutcome = _absorbLegacyOutcome;
+    legacy.onChanged = _safeNotify;
+    await legacy.init();
     conflictIds = await db.conflictNoteIds();
-    lastSyncAt = int.tryParse(await db.getSetting(AppDb.syncLastAtKey) ?? '');
-    final cachedRaw = await db.getSetting(AppDb.syncManifestCacheKey);
-    if (cachedRaw != null) {
-      try {
-        final cached = SyncManifest.decode(cachedRaw);
-        remoteNoteCount = cached.notes.length;
-        remoteNotebookCount = cached.notebooks.length;
-      } catch (err) {
-        developer.log('skip, 缓存 manifest 解析失败计数保持零, err: $err');
-      }
-    }
-    await reloadConfig();
+    lastSyncAt = legacy.lastSyncAt;
+    remoteNoteCount = legacy.remoteNoteCount;
+    remoteNotebookCount = legacy.remoteNotebookCount;
+    _store = await buildStore();
+    _storeFingerprint = await legacy.storeFingerprint();
     developer.log(
-        'done, 同步引擎就绪, pollMinutes: $pollMinutes, conflicts: ${conflictIds.length}');
+        'done, 段日志同步引擎就绪, pollMinutes: $pollMinutes, conflicts: ${conflictIds.length}');
   }
 
-  Future<RemoteStore?> buildStore() async {
-    if (storeOverride != null) {
-      return storeOverride;
+  void _absorbLegacyOutcome(SyncOutcome outcome) {
+    lastSyncAt = legacy.lastSyncAt;
+    remoteNoteCount = legacy.remoteNoteCount;
+    remoteNotebookCount = legacy.remoteNotebookCount;
+    conflictIds = legacy.conflictIds;
+    lastError = outcome.error;
+    if (outcome.error != null) {
+      _backoffUntilMs = db.clock() + failureBackoff.inMilliseconds;
     }
-    if (storeOverrideForTest != null) {
-      return storeOverrideForTest;
-    }
-    return _storeFromSettings(await db.allSettings());
+    _safeNotify();
   }
 
-  RemoteStore? _storeFromSettings(Map<String, String> settings) {
-    final protocol = settings[AppDb.syncProtocolKey] ?? AppDb.syncProtocolOff;
-    if (protocol == AppDb.syncProtocolWebdav) {
-      final url = (settings[AppDb.syncWebdavUrlKey] ?? '').trim();
-      final user = settings[AppDb.syncWebdavUserKey] ?? '';
-      if (url.isEmpty || user.isEmpty) {
-        developer.log(
-            'skip, WebDAV 配置不完整不建 store, urlEmpty: ${url.isEmpty}, userEmpty: ${user.isEmpty}');
-        return null;
-      }
-      return WebdavStore(
-        baseUrl: url,
-        username: user,
-        password: settings[AppDb.syncWebdavPassKey] ?? '',
-        rootPath: WebdavStore.normalizeRoot(
-            settings[AppDb.syncWebdavPathKey] ?? ''),
-      );
-    }
-    if (protocol == AppDb.syncProtocolOss) {
-      final endpoint = (settings[AppDb.syncOssEndpointKey] ?? '').trim();
-      final bucket = (settings[AppDb.syncOssBucketKey] ?? '').trim();
-      final ak = settings[AppDb.syncOssAkKey] ?? '';
-      if (endpoint.isEmpty || bucket.isEmpty || ak.isEmpty) {
-        developer.log(
-            'skip, OSS 配置不完整不建 store, endpointEmpty: ${endpoint.isEmpty}, bucketEmpty: ${bucket.isEmpty}, akEmpty: ${ak.isEmpty}');
-        return null;
-      }
-      return OssStore(
-        endpoint: endpoint,
-        bucket: bucket,
-        accessKeyId: ak,
-        accessKeySecret: settings[AppDb.syncOssSkKey] ?? '',
-        prefix: OssStore.normalizePrefix(
-            settings[AppDb.syncOssPrefixKey] ?? ''),
-      );
-    }
-    return null;
+  Future<RemoteStore?> buildStore() {
+    SyncManifestEngine.storeOverrideForTest = storeOverrideForTest;
+    return legacy.buildStore();
   }
 
-  Map<String, String> _childSyncSettings(
-      Map<String, String> parent, String spaceId) {
-    final child = <String, String>{};
-    for (final key in const [
-      AppDb.syncProtocolKey,
-      AppDb.syncWebdavUrlKey,
-      AppDb.syncWebdavUserKey,
-      AppDb.syncWebdavPassKey,
-      AppDb.syncWebdavPathKey,
-      AppDb.syncOssEndpointKey,
-      AppDb.syncOssBucketKey,
-      AppDb.syncOssAkKey,
-      AppDb.syncOssSkKey,
-      AppDb.syncOssPrefixKey,
-      AppDb.syncPollMinutesKey,
-    ]) {
-      final value = parent[key];
-      if (value != null) {
-        child[key] = value;
-      }
-    }
-    final path = parent[AppDb.syncWebdavPathKey];
-    if (path != null) {
-      child[AppDb.syncWebdavPathKey] =
-          '${WebdavStore.normalizeRoot(path)}/spaces/$spaceId';
-    }
-    final prefix = parent[AppDb.syncOssPrefixKey];
-    if (prefix != null) {
-      child[AppDb.syncOssPrefixKey] =
-          '${OssStore.normalizePrefix(prefix)}/spaces/$spaceId';
-    }
-    return child;
-  }
-
-  Future<void> provisionPrivacySpace(PrivacySpaceRef ref) async {
-    final parentSettings = await db.allSettings();
-    final child = AppDb(AppDb.openExecutor(name: AppDb.spaceDbName(ref.id)));
-    try {
-      final childLock =
-          PasswordLock.parse(await child.getSetting(AppDb.appLockKey));
-      if (childLock == null || ref.lock.updateAt > childLock.updateAt) {
-        await child.setSetting(AppDb.appLockKey, ref.lock.encode());
-      } else {
-        developer.log(
-            'skip, 子空间本地密码更新不回退, spaceId: ${ref.id}, childUpdateAt: ${childLock.updateAt}, refUpdateAt: ${ref.lock.updateAt}');
-      }
-      await child.setSetting(AppDb.spaceIdKey, ref.id);
-      await child.setSetting(
-          AppDb.spaceParentKey, parentSettings[AppDb.spaceIdKey] ?? '');
-      for (final entry
-          in _childSyncSettings(parentSettings, ref.id).entries) {
-        await child.setSetting(entry.key, entry.value);
-      }
-      developer.log(
-          'done, 隐私空间数据库已就绪, spaceId: ${ref.id}, parentSpaceId: ${parentSettings[AppDb.spaceIdKey] ?? ''}, protocol: ${parentSettings[AppDb.syncProtocolKey] ?? AppDb.syncProtocolOff}');
-    } finally {
-      await child.close();
-    }
-  }
+  Future<void> provisionPrivacySpace(PrivacySpaceRef ref) =>
+      legacy.provisionPrivacySpace(ref);
 
   Future<void> destroyPrivacySpaceData(String spaceId) async {
-    final parentSettings = await db.allSettings();
-    final store =
-        _storeFromSettings(_childSyncSettings(parentSettings, spaceId));
-    if (store != null) {
-      final read = await store.read(manifestFile);
-      if (!read.missing && read.object != null) {
-        final manifest = SyncManifest.decode(utf8.decode(read.object!.bytes));
-        for (final id in manifest.notes.keys) {
-          await store.remove(contentFileOf(id));
-        }
-        for (final assetId in manifest.assets) {
-          await store.remove(assetFileOf(assetId));
-        }
-        await store.remove(manifestFile);
-        developer.log(
-            'done, 远端隐私空间数据已清理, spaceId: $spaceId, notes: ${manifest.notes.length}, assets: ${manifest.assets.length}');
-      } else {
-        developer.log('skip, 远端无隐私空间 manifest 只清本地, spaceId: $spaceId');
-      }
-    } else {
-      developer.log('skip, 未配置同步远端只清本地空间, spaceId: $spaceId');
+    await _destroySegSpaceData(spaceId);
+    await legacy.destroyPrivacySpaceData(spaceId);
+  }
+
+  Future<void> _destroySegSpaceData(String spaceId) async {
+    final store = await legacy.storeForSpace(spaceId);
+    if (store == null) {
+      return;
     }
-    final child = AppDb(AppDb.openExecutor(name: AppDb.spaceDbName(spaceId)));
-    try {
-      await child.wipeSpaceData();
-    } finally {
-      await child.close();
+    final keys = await store.listKeys('');
+    for (final key in keys) {
+      await store.remove(key);
     }
-    developer.log('done, 隐私空间本地数据已销毁, spaceId: $spaceId');
+    developer.log('done, 远端隐私空间段日志已清理, spaceId: $spaceId, keys: ${keys.length}');
   }
 
   Future<void> syncLockMarkers() async {
     if (_disposed) {
       return;
     }
+    final migrated = await db.getSetting(AppDb.syncSegMigratedKey) == '1';
     final store = _store ?? await buildStore();
-    if (_disposed || store == null) {
-      developer.log('skip, 未配置同步远端锁屏直接用本地密码标记');
+    if (store == null) {
+      await legacy.syncLockMarkers();
+      _absorbLegacyOutcome(const SyncOutcome(ran: true));
       return;
     }
     try {
-      final cachedEtag = await db.getSetting(AppDb.syncManifestEtagKey);
-      final read = await store.read(manifestFile,
-          ifNoneMatch: cachedEtag == null || cachedEtag.isEmpty
-              ? null
-              : cachedEtag);
-      if (read.missing) {
-        developer.log('skip, 远端无 manifest 锁屏用本地密码标记');
+      final deviceId = await db.deviceId();
+      final ids = await store.listDevices();
+      if (ids.isEmpty) {
+        await legacy.syncLockMarkers();
+        _absorbLegacyOutcome(const SyncOutcome(ran: true));
         return;
       }
-      final SyncManifest remote;
-      if (read.notModified) {
-        final cachedRaw = await db.getSetting(AppDb.syncManifestCacheKey);
-        if (cachedRaw == null) {
-          developer.log('skip, manifest 304 但无缓存用本地密码标记');
-          return;
+      PasswordLock? bestApp;
+      PrivacySpaceRef? bestPrivacy;
+      for (final id in ids) {
+        final head = await _remoteHead(store, id);
+        final ver = head?.headVer ?? 0;
+        final seenKey =
+            '${AppDb.syncDeviceSeenPrefix}$id:${AppDb.syncKindAppLock}';
+        if (ver <= (int.tryParse(await db.getSetting(seenKey) ?? '') ?? 0)) {
+          continue;
         }
-        remote = SyncManifest.decode(cachedRaw);
-      } else {
-        remote = SyncManifest.decode(utf8.decode(read.object!.bytes));
+        final records =
+            await _deviceRecords(store, id, head!, fromVersion: ver);
+        for (final record in records.reversed) {
+          if (record.table == AppDb.syncKindAppLock &&
+              record.id == 'app' &&
+              bestApp == null) {
+            bestApp = PasswordLock.fromJson(record.payload);
+          }
+          if (record.table == AppDb.syncKindPrivacy &&
+              record.id == 'privacy' &&
+              bestPrivacy == null) {
+            bestPrivacy = PrivacySpaceRef.fromJson(record.payload);
+          }
+        }
+        await db.setSetting(seenKey, '$ver');
       }
-      await _adoptLockMarkers(
-          _newerLock(
-              PasswordLock.parse(await db.getSetting(AppDb.appLockKey)),
-              remote.appLock == null
-                  ? null
-                  : PasswordLock.fromJson(remote.appLock!)),
-          _newerPrivacy(
-              PrivacySpaceRef.parse(
-                  await db.getSetting(AppDb.privacySpaceKey)),
-              remote.privacy == null
-                  ? null
-                  : PrivacySpaceRef.fromJson(remote.privacy!)));
-      developer.log('done, 锁屏前密码标记已对齐远端');
+      final localApp = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
+      final localPrivacy =
+          PrivacySpaceRef.parse(await db.getSetting(AppDb.privacySpaceKey));
+      final mergedApp = legacy.newerLock(localApp, bestApp);
+      final mergedPrivacy = legacy.newerPrivacy(localPrivacy, bestPrivacy);
+      await legacy.adoptLockMarkers(mergedApp ?? localApp,
+          mergedPrivacy ?? localPrivacy);
+      if (migrated) {
+        await _push();
+      } else {
+        unawaited(requestSync('lockMarkers'));
+      }
+      developer.log('done, 锁屏前段日志密码标记已对齐远端, device: $deviceId');
     } catch (err) {
       developer.log('skip, 锁屏前拉取密码标记失败回退本地离线解锁, err: $err');
     }
   }
 
-  PasswordLock? _newerLock(PasswordLock? local, PasswordLock? remote) {
-    if (local == null) {
-      return remote;
-    }
-    if (remote == null) {
-      return local;
-    }
-    return remote.updateAt > local.updateAt ? remote : local;
-  }
-
-  PrivacySpaceRef? _newerPrivacy(
-      PrivacySpaceRef? local, PrivacySpaceRef? remote) {
-    if (local == null) {
-      return remote;
-    }
-    if (remote == null) {
-      return local;
-    }
-    return remote.lock.updateAt > local.lock.updateAt ? remote : local;
-  }
-
-  Future<void> _adoptLockMarkers(
-      PasswordLock? appLock, PrivacySpaceRef? privacy) async {
-    final desiredApp = appLock?.encode();
-    if (desiredApp != await db.getSetting(AppDb.appLockKey)) {
-      if (desiredApp == null) {
-        await db.deleteSetting(AppDb.appLockKey);
-      } else {
-        await db.setSetting(AppDb.appLockKey, desiredApp);
-      }
-      _stats.changedLocal = true;
-      developer.log(
-          'done, App 密码标记已随远端更新, active: ${appLock?.active ?? false}, cleared: ${appLock?.cleared ?? false}');
-    }
-    final desiredPrivacy = privacy?.encode();
-    if (desiredPrivacy == await db.getSetting(AppDb.privacySpaceKey)) {
-      return;
-    }
-    if (desiredPrivacy == null) {
-      await db.deleteSetting(AppDb.privacySpaceKey);
-    } else {
-      await db.setSetting(AppDb.privacySpaceKey, desiredPrivacy);
-    }
-    _stats.changedLocal = true;
-    if (privacy != null && privacy.active) {
-      await provisionPrivacySpace(privacy);
-    }
-    developer.log(
-        'done, 隐私空间标记已随远端更新, active: ${privacy?.active ?? false}, spaceId: ${privacy?.id ?? ''}');
-  }
-
   Future<void> reloadConfig() async {
-    final raw = await db.getSetting(AppDb.syncPollMinutesKey);
-    final parsed = int.tryParse(raw ?? '') ?? 0;
-    if (raw != null && (parsed < 0 || parsed > AppDb.syncPollMinutesMax)) {
-      developer.log(
-          'skip, 轮询分钟数非法回退关闭, raw: $raw, max: ${AppDb.syncPollMinutesMax}');
-    }
-    pollMinutes = parsed < 0 || parsed > AppDb.syncPollMinutesMax ? 0 : parsed;
-    final protectRaw = await db.getSetting(AppDb.syncLossProtectKey);
-    lossProtect = protectRaw != '0';
-    if (!lossProtect) {
-      developer.log('skip, 远端丢失保护已被用户关闭, syncLossProtect: $protectRaw');
-    }
-    _pollTimer?.cancel();
-    _pollTimer = null;
-    if (pollMinutes > 0) {
-      _pollTimer = Timer.periodic(Duration(minutes: pollMinutes), (_) {
-        developer.log('hit, 定时轮询触发同步, pollMinutes: $pollMinutes');
-        requestSync('poll', force: true);
-      });
-      developer.log('done, 定时轮询已启动, pollMinutes: $pollMinutes');
-    } else {
-      developer.log('skip, 定时轮询关闭, pollMinutes: 0');
-    }
+    await legacy.reloadConfig();
     _store = await buildStore();
-    _storeFingerprint = await _fingerprint();
+    _storeFingerprint = await legacy.storeFingerprint();
+    conflictIds = legacy.conflictIds;
     _safeNotify();
-  }
-
-  Future<String> _fingerprint() async {
-    const keys = [
-      AppDb.syncProtocolKey,
-      AppDb.syncWebdavUrlKey,
-      AppDb.syncWebdavUserKey,
-      AppDb.syncWebdavPassKey,
-      AppDb.syncWebdavPathKey,
-      AppDb.syncOssEndpointKey,
-      AppDb.syncOssBucketKey,
-      AppDb.syncOssAkKey,
-      AppDb.syncOssSkKey,
-      AppDb.syncOssPrefixKey,
-    ];
-    final values = [for (final key in keys) await db.getSetting(key) ?? ''];
-    return values.join('|');
   }
 
   Future<SyncOutcome> requestSync(String reason, {bool force = false}) {
@@ -443,7 +241,7 @@ class SyncEngine extends ChangeNotifier {
 
   void _ensureAlive() {
     if (_disposed) {
-      throw const _SyncAborted();
+      throw const SyncAbort();
     }
   }
 
@@ -462,7 +260,7 @@ class SyncEngine extends ChangeNotifier {
         developer.log('skip, 未配置同步远端不执行, reason: $reason');
         return const SyncOutcome(ran: false);
       }
-      final fingerprint = await _fingerprint();
+      final fingerprint = await legacy.storeFingerprint();
       _ensureAlive();
       if (fingerprint != _storeFingerprint) {
         _store = await buildStore();
@@ -473,12 +271,12 @@ class SyncEngine extends ChangeNotifier {
         developer.log('skip, 同步配置已失效不执行, reason: $reason');
         return const SyncOutcome(ran: false);
       }
-      syncing = true;
+      _ownSyncing = true;
       started = true;
       lastError = null;
       _stats = _CycleStats();
       _safeNotify();
-      developer.log('recv, 同步开始, reason: $reason, remote: ${store.describe}');
+      developer.log('recv, 段日志同步开始, reason: $reason, remote: ${store.describe}');
       if (!reason.startsWith('afterWrite:')) {
         await db.purgeExpired();
         final attachments = _attachments();
@@ -491,6 +289,8 @@ class SyncEngine extends ChangeNotifier {
         }
         _ensureAlive();
       }
+      await migrateIfNeeded(store);
+      _ensureAlive();
       await _syncOnce(store);
       _ensureAlive();
       lastSyncAt = db.clock();
@@ -506,8 +306,8 @@ class SyncEngine extends ChangeNotifier {
         conflicts: (await db.conflictNoteIds()).length,
       );
       developer.log(
-          'done, 同步完成, reason: $reason, changedLocal: ${outcome.changedLocal}, uploadedNotes: ${outcome.uploadedNotes}, downloadedNotes: ${outcome.downloadedNotes}, uploadedAssets: ${outcome.uploadedAssets}, downloadedAssets: ${outcome.downloadedAssets}, conflicts: ${outcome.conflicts}');
-    } on _SyncAborted {
+          'done, 段日志同步完成, reason: $reason, changedLocal: ${outcome.changedLocal}, uploadedNotes: ${outcome.uploadedNotes}, downloadedNotes: ${outcome.downloadedNotes}, uploadedAssets: ${outcome.uploadedAssets}, downloadedAssets: ${outcome.downloadedAssets}, conflicts: ${outcome.conflicts}');
+    } on SyncAbort {
       developer.log('skip, 引擎已释放中止本轮同步, reason: $reason');
       outcome = const SyncOutcome(ran: false);
     } catch (err) {
@@ -519,7 +319,7 @@ class SyncEngine extends ChangeNotifier {
       AppLog.write('fail, 同步失败本地数据保持不动, reason: $reason, err: $err');
     } finally {
       if (started) {
-        syncing = false;
+        _ownSyncing = false;
         if (!_disposed) {
           try {
             conflictIds = await db.conflictNoteIds();
@@ -534,617 +334,506 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> _syncOnce(RemoteStore store) async {
-    final cachedRaw = await db.getSetting(AppDb.syncManifestCacheKey);
-    final cachedEtag = await db.getSetting(AppDb.syncManifestEtagKey);
+    await _pull(store);
     _ensureAlive();
-    final read = await store.read(manifestFile,
-        ifNoneMatch: cachedRaw != null ? cachedEtag : null);
-    SyncManifest remote;
-    String? remoteRaw;
-    String? remoteEtag;
-    if (read.missing) {
-      developer.log('hit, 远端无 manifest 视为首次同步只上传不删除');
-      remote = SyncManifest();
-    } else if (read.notModified) {
-      remote = SyncManifest.decode(cachedRaw!);
-      remoteRaw = cachedRaw;
-      remoteEtag = cachedEtag;
-      developer.log('hit, manifest 未变更走 304 零正文流量');
-    } else {
-      remoteRaw = utf8.decode(read.object!.bytes);
-      remoteEtag = read.object!.etag;
-      remote = SyncManifest.decode(remoteRaw);
-    }
-    await _pull(store, remote);
-    final pushed = await _push(store, remote, remoteRaw);
-    if (pushed != null) {
-      await db.setSetting(AppDb.syncManifestCacheKey, pushed.raw);
-      await db.setSetting(AppDb.syncManifestEtagKey, pushed.etag ?? '');
-    } else if (remoteRaw != null) {
-      await db.setSetting(AppDb.syncManifestCacheKey, remoteRaw);
-      await db.setSetting(AppDb.syncManifestEtagKey, remoteEtag ?? '');
-    }
-    final shown = pushed != null ? SyncManifest.decode(pushed.raw) : remote;
-    remoteNoteCount = shown.notes.length;
-    remoteNotebookCount = shown.notebooks.length;
+    await _push(store: store);
+    await _compactIfDue(store);
+    final notes = await db.listAllNotes();
+    remoteNoteCount = notes.where((n) => n.deletedAt == null).length;
+    remoteNotebookCount = (await db.listNotebooks()).length;
   }
 
-  Map<String, dynamic> _decode(String raw) =>
-      jsonDecode(raw) as Map<String, dynamic>;
-
-  Map<String, dynamic> _stripLocalOnly(Map<String, dynamic> json) =>
-      Map<String, dynamic>.from(json)
-        ..remove('content')
-        ..remove('assetHashes');
-
-  Future<Map<String, String>> _localEncHashes(Iterable<String> refs) async {
-    final store = _attachments();
-    if (store == null) {
-      return {};
+  Future<SegHead?> _remoteHead(RemoteStore store, String device) async {
+    final read = await store.read(SegLayout.headKey(device));
+    if (read.missing || read.object == null) {
+      return null;
     }
-    final blocks = <String, Uint8List>{};
-    for (final id in refs) {
-      if (!id.startsWith(AttachmentStore.encPrefix)) {
+    return SegLayout.decodeHead(utf8.decode(read.object!.bytes));
+  }
+
+  Future<List<SegRecord>> _deviceRecords(RemoteStore store, String device,
+      SegHead head,
+      {int fromVersion = 0}) async {
+    final records = <SegRecord>[];
+    if (head.baselineSeq > 0 && fromVersion <= head.baselineSeq) {
+      final base = await store
+          .read(SegLayout.baselineKey(device, head.baselineSeq));
+      if (base.missing || base.object == null) {
+        if (lossProtect) {
+          throw StateError('远端基线缺失, device: $device, seq: ${head.baselineSeq}');
+        }
+        developer.log(
+            'skip, 保护关闭基线缺失按可用数据继续, device: $device, seq: ${head.baselineSeq}');
+      } else {
+        records.addAll(SegLayout.decodeBaseline(utf8.decode(base.object!.bytes)));
+      }
+    }
+    for (var seq = head.baselineSeq + 1; seq <= head.latestSeq; seq++) {
+      final read = await store.read(SegLayout.segmentKey(device, seq));
+      if (read.missing || read.object == null) {
+        if (lossProtect) {
+          throw StateError('远端段缺失, device: $device, seq: $seq');
+        }
+        developer.log('skip, 保护关闭段缺失按可用数据继续, device: $device, seq: $seq');
         continue;
       }
-      final bytes = await store.readKey(id);
-      if (bytes != null) {
-        blocks[id] = bytes;
-      }
+      records.addAll(SegLayout.decodeSegment(utf8.decode(read.object!.bytes)));
     }
-    return AttachmentStore.contentHashesAsync(blocks);
+    if (fromVersion > 0) {
+      records.removeWhere((r) =>
+          r.table == SegLayout.metaTable && r.updatedAt <= fromVersion);
+    }
+    return records;
   }
 
-  Map<String, dynamic> _stripVolatile(Map<String, dynamic> json) =>
-      Map<String, dynamic>.from(json)
-        ..remove('deviceId')
-        ..remove('deviceName');
+  Future<void> _pull(RemoteStore store) async {
+    final deviceId = await db.deviceId();
+    final ids = await store.listDevices();
+    final incoming = <SegRecord>[];
+    final advanced = <String, int>{};
+    var anyHead = false;
+    if (ids.contains(deviceId)) {
+      anyHead = await _remoteHead(store, deviceId) != null;
+    }
+    for (final id in ids) {
+      if (id == deviceId) {
+        continue;
+      }
+      _ensureAlive();
+      final head = await _remoteHead(store, id);
+      if (head == null) {
+        continue;
+      }
+      anyHead = true;
+      final consumedKey = '${AppDb.syncDeviceSeqPrefix}$id';
+      final consumed =
+          int.tryParse(await db.getSetting(consumedKey) ?? '') ?? 0;
+      if (consumed >= head.latestSeq) {
+        continue;
+      }
+      if (head.baselineSeq > consumed) {
+        developer.log(
+            'skip, 设备离线超出保留窗口转重建, device: $id, consumed: $consumed, baselineSeq: ${head.baselineSeq}, retentionDays: ${AppDb.syncSegRetentionDays}');
+        await _bootstrap(store, trigger: '离线超窗');
+        return;
+      }
+      for (var seq = consumed + 1; seq <= head.latestSeq; seq++) {
+        _ensureAlive();
+        final read = await store.read(SegLayout.segmentKey(id, seq));
+        if (read.missing || read.object == null) {
+          developer.log('skip, 段已被压实清理转重建, device: $id, seq: $seq');
+          await _bootstrap(store, trigger: '段404');
+          return;
+        }
+        incoming.addAll(SegLayout.decodeSegment(utf8.decode(read.object!.bytes)));
+        advanced[consumedKey] = seq;
+      }
+    }
+    if (incoming.isNotEmpty) {
+      await _applyRecords(incoming);
+      for (final entry in advanced.entries) {
+        await db.setSetting(entry.key, '${entry.value}');
+      }
+    }
+    await _importLegacyOnce(store);
+    if (!anyHead) {
+      await _repushIfRemoteEmpty(store);
+    }
+  }
 
-  bool _samePayload(Map<String, dynamic> a, Map<String, dynamic> b) =>
-      jsonEncode(_stripVolatile(a)) == jsonEncode(_stripVolatile(b));
-
-  Map<String, dynamic> _localNotebookJson(
-          Notebook notebook, String deviceId, String deviceName) =>
-      {
-        'id': notebook.id,
-        'name': notebook.name,
-        'color': notebook.color,
-        if (notebook.sortKey != null) 'sortKey': notebook.sortKey,
-        if (notebook.lock != null) 'lock': notebook.lock,
-        'createAt': notebook.createAt,
-        'updateAt': notebook.updateAt,
-        'deviceId': deviceId,
-        'deviceName': deviceName,
-      };
-
-  Map<String, dynamic> _localNoteJson(Note note, List<String> assets,
-          String deviceId, String deviceName) =>
-      {
-        'id': note.id,
-        'notebookId': note.notebookId,
-        'title': note.title,
-        if (note.sortKey != null) 'sortKey': note.sortKey,
-        if (note.lock != null) 'lock': note.lock,
-        if (note.format != 'markdown') 'format': note.format,
-        'createAt': note.createAt,
-        'updateAt': note.updateAt,
-        if (note.deletedAt != null) 'deletedAt': note.deletedAt,
-        'deviceId': deviceId,
-        'deviceName': deviceName,
-        if (assets.isNotEmpty) 'assets': assets,
-      };
-
-  Future<void> _pull(RemoteStore store, SyncManifest remote) async {
-    final states = await db.syncStateMap();
-    final resealedNotebooks = <String>{};
-    final localNotes = {
-      for (final note in await db.listAllNotes()) note.id: note,
-    };
-    final localNotebooks = {
-      for (final notebook in await db.listNotebooks()) notebook.id: notebook,
-    };
-    if (remote.isEmpty &&
-        states.isNotEmpty &&
-        (localNotes.isNotEmpty || localNotebooks.isNotEmpty)) {
-      developer.log(
-          'skip, 远端 manifest 为空但本地有数据, 保护本地绝不删除只走推送重建, noteCount: ${localNotes.length}, notebookCount: ${localNotebooks.length}');
+  Future<void> _importLegacyOnce(RemoteStore store) async {
+    if (await db.getSetting(AppDb.syncLegacyImportedKey) == '1') {
       return;
     }
-    final localTombstones = {
-      for (final tomb in await db.listTombstones()) tomb.id: tomb,
-    };
-    final deviceId = await db.deviceId();
-    final deviceName = await _deviceName();
-
-    for (final tomb in remote.tombstones.values) {
-      _ensureAlive();
-      if (tomb.kind != AppDb.syncKindNote &&
-          tomb.kind != AppDb.syncKindNotebook) {
-        developer.log('skip, 未知墓碑类型忽略, id: ${tomb.id}, kind: ${tomb.kind}');
-        continue;
-      }
-      final state = states[tomb.id];
-      if (tomb.kind == AppDb.syncKindNote) {
-        final local = localNotes[tomb.id];
-        if (local != null) {
-          final base = state == null ? null : _decode(state.baseJson);
-          final localChangedSinceBase =
-              base == null || local.updateAt > (base['updateAt'] as int);
-          if (localChangedSinceBase) {
-            developer.log(
-                'hit, 远端已删但本地基线后有改动按本地优先复活, noteId: ${tomb.id}, localUpdateAt: ${local.updateAt}, remoteDeletedAt: ${tomb.deletedAt}');
-            await db.removeTombstone(tomb.id);
-            continue;
-          }
-          await db.applyRemoteHardDeleteNote(tomb.id);
-          await db.addTombstoneAt(tomb.id, tomb.kind, tomb.deletedAt);
-          localNotes.remove(tomb.id);
-          _stats.changedLocal = true;
-          continue;
-        }
-      } else {
-        final local = localNotebooks[tomb.id];
-        if (local != null) {
-          final notesInside =
-              localNotes.values.where((n) => n.notebookId == tomb.id).length;
-          final base = state == null ? null : _decode(state.baseJson);
-          final localChangedSinceBase =
-              base == null || local.updateAt > (base['updateAt'] as int);
-          if (localChangedSinceBase || notesInside > 0) {
-            developer.log(
-                'hit, 远端已删笔记本但本地有改动或非空按本地优先保留, notebookId: ${tomb.id}, notesInside: $notesInside');
-            await db.removeTombstone(tomb.id);
-            continue;
-          }
-          await db.applyRemoteHardDeleteNotebook(tomb.id);
-          await db.addTombstoneAt(tomb.id, tomb.kind, tomb.deletedAt);
-          localNotebooks.remove(tomb.id);
-          _stats.changedLocal = true;
-          continue;
-        }
-      }
-      final localTomb = localTombstones[tomb.id];
-      if (localTomb == null || localTomb.deletedAt < tomb.deletedAt) {
-        await db.addTombstoneAt(tomb.id, tomb.kind, tomb.deletedAt);
-        localTombstones[tomb.id] =
-            Tombstone(id: tomb.id, kind: tomb.kind, deletedAt: tomb.deletedAt);
-        _stats.changedLocal = true;
-      }
+    final read = await store.read(manifestFile);
+    if (read.missing || read.object == null) {
+      await db.setSetting(AppDb.syncLegacyImportedKey, '1');
+      return;
     }
-
-    for (final entry in remote.notebooks.values) {
-      _ensureAlive();
-      if (remote.tombstones.containsKey(entry.id)) {
-        continue;
-      }
-      final local = localNotebooks[entry.id];
-      final localTomb = localTombstones[entry.id];
-      final state = states[entry.id];
-      final remoteJson = entry.toJson();
-      if (localTomb != null && localTomb.deletedAt >= entry.updateAt) {
-        continue;
-      }
-      if (local == null) {
-        await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
-            entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock);
-        await db.setSyncState(entry.id, AppDb.syncKindNotebook, remoteJson);
-        if (localTomb != null) {
-          await db.removeTombstone(entry.id);
-        }
-        _stats.changedLocal = true;
-        continue;
-      }
-      final localJson = _localNotebookJson(local, deviceId, deviceName);
-      if (_samePayload(localJson, remoteJson)) {
-        if (state == null ||
-            !_samePayload(_decode(state.baseJson), localJson)) {
-          await db.setSyncState(entry.id, AppDb.syncKindNotebook, localJson);
-        }
-        continue;
-      }
-      final base = state == null ? null : _decode(state.baseJson);
-      final localChanged = base == null || !_samePayload(base, localJson);
-      final remoteChanged = base == null || !_samePayload(base, remoteJson);
-      if (localChanged && !remoteChanged) {
-        continue;
-      }
-      if (!localChanged ||
-          (remoteChanged && entry.updateAt > local.updateAt)) {
-        final oldSalt = PasswordLock.parse(local.lock)?.salt;
-        final newSalt = PasswordLock.parse(entry.lock)?.salt;
-        if (oldSalt != null && newSalt != null && oldSalt != newSalt) {
-          resealedNotebooks.add(entry.id);
-          developer.log(
-              'hit, 笔记本锁盐变更本轮强制比对笔记密文, notebookId: ${entry.id}');
-        }
-        await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
-            entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock);
-        await db.setSyncState(entry.id, AppDb.syncKindNotebook, remoteJson);
-        _stats.changedLocal = true;
-        developer.log(
-            'done, 笔记本拉取远端, notebookId: ${entry.id}, localChanged: $localChanged, remoteUpdateAt: ${entry.updateAt}');
-        continue;
-      }
-      developer.log(
-          'hit, 笔记本双端改动本地更新时间不早于远端保留本地待推送, notebookId: ${entry.id}, localUpdateAt: ${local.updateAt}, remoteUpdateAt: ${entry.updateAt}');
+    final manifest = SyncManifest.decode(utf8.decode(read.object!.bytes));
+    if (manifest.isEmpty) {
+      await db.setSetting(AppDb.syncLegacyImportedKey, '1');
+      return;
     }
-
-    for (final entry in remote.notes.values) {
-      _ensureAlive();
-      if (remote.tombstones.containsKey(entry.id)) {
-        continue;
-      }
-      if (!remote.notebooks.containsKey(entry.notebookId) &&
-          !localNotebooks.containsKey(entry.notebookId)) {
-        developer.log(
-            'skip, 远端笔记的笔记本缺失本轮不拉取, noteId: ${entry.id}, notebookId: ${entry.notebookId}');
-        continue;
-      }
-      final local = localNotes[entry.id];
-      final localTomb = localTombstones[entry.id];
-      final state = states[entry.id];
-      final base = state == null ? null : _decode(state.baseJson);
-      final remoteMeta = entry.toJson();
-      if (localTomb != null && localTomb.deletedAt >= entry.updateAt) {
-        continue;
-      }
-      if (local == null) {
-        final content = await _readContent(store, entry.id);
-        if (content == null) {
-          developer.log(
-              'skip, 远端正文缺失本轮不拉取该笔记, noteId: ${entry.id}');
-          continue;
-        }
-        await _downloadAssets(store, remote, entry.assets);
-        await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
-            content, entry.sortKey, entry.createAt, entry.updateAt,
-            entry.deletedAt,
-            lock: entry.lock,
-            format: entry.format,
-            assetRefs: AppDb.encodeAssetKeys(entry.assets));
-        final newHashes = await _localEncHashes(entry.assets);
-        await db.setSyncState(entry.id, AppDb.syncKindNote, {
-          ...remoteMeta,
-          'content': content,
-          if (newHashes.isNotEmpty) 'assetHashes': newHashes,
-        });
-        if (localTomb != null) {
-          await db.removeTombstone(entry.id);
-        }
-        _stats.changedLocal = true;
-        _stats.downloadedNotes++;
-        continue;
-      }
-      final localRefs =
-          AppDb.assetKeysOf(local.content, local.assetRefs).toList()..sort();
-      final localMeta = _localNoteJson(local, localRefs, deviceId, deviceName);
-      final fullLocal = {...localMeta, 'content': local.content};
-      final baseMeta = base == null ? null : _stripLocalOnly(base);
-      final deviceDiverged = base != null &&
-          (base['deviceId'] != remoteMeta['deviceId'] ||
-              resealedNotebooks.contains(entry.notebookId) ||
-              PasswordLock.parse(base['lock'] as String?)?.salt !=
-                  PasswordLock.parse(remoteMeta['lock'] as String?)?.salt);
-      if (base != null &&
-          _samePayload(baseMeta!, remoteMeta) &&
-          local.content == base['content'] &&
-          !deviceDiverged) {
-        continue;
-      }
-      final fetchedContent = await _readContent(store, entry.id);
-      if (fetchedContent == null && lossProtect) {
-        developer.log(
-            'skip, 远端正文缺失保护开启不触碰本地笔记, noteId: ${entry.id}, localLength: ${local.content.length}');
-        continue;
-      }
-      final remoteContent = fetchedContent ?? '';
-      final fullRemote = {...remoteMeta, 'content': remoteContent};
-      if (local.content == remoteContent &&
-          _samePayload(localMeta, remoteMeta)) {
-        final equalHashes = await _localEncHashes(localRefs);
-        await db.setSyncState(entry.id, AppDb.syncKindNote, {
-          ...fullRemote,
-          if (equalHashes.isNotEmpty) 'assetHashes': equalHashes,
-        });
-        continue;
-      }
-      final localChanged = base == null || !_samePayload(base, fullLocal);
-      final remoteChanged = base == null ||
-          !_samePayload(baseMeta!, remoteMeta) ||
-          remoteContent != base['content'];
-      if (localChanged && !remoteChanged) {
-        continue;
-      }
-      if (!localChanged) {
-        await _downloadAssets(store, remote, entry.assets);
-        await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
-            remoteContent, entry.sortKey, entry.createAt, entry.updateAt,
-            entry.deletedAt,
-            lock: entry.lock,
-            format: entry.format,
-            assetRefs: AppDb.encodeAssetKeys(entry.assets));
-        final adoptHashes = await _localEncHashes(entry.assets);
-        await db.setSyncState(entry.id, AppDb.syncKindNote, {
-          ...fullRemote,
-          if (adoptHashes.isNotEmpty) 'assetHashes': adoptHashes,
-        });
-        _stats.changedLocal = true;
-        _stats.downloadedNotes++;
-        developer.log('done, 笔记拉取远端更新, noteId: ${entry.id}');
-        continue;
-      }
-      var baseText = base?['content'] as String? ?? '';
-      var localText = local.content;
-      var remoteText = remoteContent;
-      String? mergeScope;
-      if (ContentCipher.isEncrypted(baseText) ||
-          ContentCipher.isEncrypted(localText) ||
-          ContentCipher.isEncrypted(remoteText)) {
-        final basePlain = await vault?.plainOfAsync(baseText);
-        final localPlain = await vault?.plainOfAsync(localText);
-        final remotePlain = await vault?.plainOfAsync(remoteText);
-        if (basePlain == null || localPlain == null || remotePlain == null) {
-          await db.setConflict(entry.id, {
-            'remoteMeta': remoteMeta,
-            'remoteContent': remoteContent,
-            'localUpdateAt': local.updateAt,
-            'segments': [
-              {'conflict': true, 'local': localText, 'remote': remoteText},
-            ],
-          });
-          await _downloadAssets(store, remote, entry.assets);
-          _stats.changedLocal = true;
-          developer.log(
-              'hit, 加密笔记缺密钥无法合并保留两份待解锁裁决, noteId: ${entry.id}');
-          continue;
-        }
-        baseText = basePlain;
-        localText = localPlain;
-        remoteText = remotePlain;
-        mergeScope = ContentCipher.scopeOf(local.content) ??
-            ContentCipher.scopeOf(remoteContent);
-      }
-      final merge = await diff3MergeAsync(baseText, localText, remoteText);
-      final resolvedMeta =
-          entry.updateAt >= local.updateAt ? remoteMeta : localMeta;
-      if (!merge.hasConflict) {
-        var merged = merge.autoMerged;
-        var mergedRefs =
-            AppDb.encodeAssetKeys(AttachmentStore.referencedIds(merged));
-        if (mergeScope != null &&
-            vault != null &&
-            await vault!.canSealScope(mergeScope)) {
-          await vault!.ensureEncryptedAssets(
-              mergeScope, AttachmentStore.referencedIds(merged));
-          merged = await vault!.sealContentAsync(merged, mergeScope);
-          mergedRefs = vault!.assetKeysFor(mergeScope, merge.autoMerged);
-        } else if (mergeScope != null) {
-          developer.log(
-              'skip, 缓存密钥盐与当前锁不匹配不做合并密封, noteId: ${entry.id}, scope: $mergeScope');
-        }
-        await _downloadAssets(store, remote, entry.assets);
-        final mergedUpdateAt = db.clock();
-        await db.applyRemoteNote(
-            entry.id,
-            resolvedMeta['notebookId'] as String,
-            resolvedMeta['title'] as String,
-            merged,
-            resolvedMeta['sortKey'] as int?,
-            local.createAt,
-            mergedUpdateAt,
-            resolvedMeta['deletedAt'] as int?,
-            lock: resolvedMeta['lock'] as String?,
-            format: resolvedMeta['format'] as String? ?? 'markdown',
-            assetRefs: mergedRefs);
-        final mergedJson = {
-          ...resolvedMeta,
-          'updateAt': mergedUpdateAt,
-          'content': merged,
-        }..remove('assets');
-        if (mergedRefs.isNotEmpty) {
-          mergedJson['assets'] = mergedRefs.split(',');
-        }
-        if (base?['assetHashes'] != null) {
-          mergedJson['assetHashes'] = base!['assetHashes'];
-        }
-        await db.setSyncState(entry.id, AppDb.syncKindNote, mergedJson);
-        _stats.changedLocal = true;
-        developer.log(
-            'done, 笔记双端改动 diff3 自动合并成功待推送, noteId: ${entry.id}, mergedLength: ${merged.length}');
-        continue;
-      }
-      await db.setConflict(entry.id, {
-        'remoteMeta': remoteMeta,
-        'remoteContent': remoteContent,
-        'localUpdateAt': local.updateAt,
-        'segments': [
-          for (final segment in merge.segments)
-            segment.isConflict
-                ? {
-                    'conflict': true,
-                    'local': segment.local,
-                    'remote': segment.remote,
-                  }
-                : {'conflict': false, 'text': segment.text},
-        ],
-      });
-      await _downloadAssets(store, remote, entry.assets);
-      _stats.changedLocal = true;
-      developer.log(
-          'hit, 笔记双端改动存在冲突块进入裁决面板, noteId: ${entry.id}, conflictCount: ${merge.conflictCount}');
+    final records = <SegRecord>[];
+    for (final entry in manifest.notebooks.values) {
+      records.add(SegRecord(
+        table: AppDb.syncKindNotebook,
+        id: entry.id,
+        deleted: false,
+        updatedAt: entry.updateAt,
+        deviceId: entry.deviceId.isEmpty ? 'legacy' : entry.deviceId,
+        payload: entry.toJson(),
+      ));
     }
-
-    final mergedApp = _newerLock(
-        PasswordLock.parse(await db.getSetting(AppDb.appLockKey)),
-        remote.appLock == null
-            ? null
-            : PasswordLock.fromJson(remote.appLock!));
-    final mergedPrivacy = _newerPrivacy(
-        PrivacySpaceRef.parse(await db.getSetting(AppDb.privacySpaceKey)),
-        remote.privacy == null
-            ? null
-            : PrivacySpaceRef.fromJson(remote.privacy!));
-    await _adoptLockMarkers(mergedApp, mergedPrivacy);
-    await _mergeSearchSelection(remote);
+    for (final entry in manifest.notes.values) {
+      final content = await legacy.readContent(store, entry.id);
+      if (content == null) {
+        developer.log('skip, 旧 manifest 正文缺失该笔记不导入, noteId: ${entry.id}');
+        continue;
+      }
+      records.add(SegRecord(
+        table: AppDb.syncKindNote,
+        id: entry.id,
+        deleted: false,
+        updatedAt: entry.updateAt,
+        deviceId: entry.deviceId.isEmpty ? 'legacy' : entry.deviceId,
+        payload: {...entry.toJson(), 'content': content},
+      ));
+    }
+    for (final tomb in manifest.tombstones.values) {
+      records.add(SegRecord(
+        table: tomb.kind,
+        id: tomb.id,
+        deleted: true,
+        updatedAt: tomb.deletedAt,
+        deviceId: 'legacy',
+        payload: const {},
+      ));
+    }
+    records.addAll(_metaRecordsFromManifest(manifest));
+    await _uploadBlobs(records);
+    await _applyRecords(records);
+    await db.setSetting(AppDb.syncLegacyImportedKey, '1');
+    developer.log('done, 旧 manifest 数据已一次性导入段日志, records: ${records.length}');
   }
 
-  Future<_SearchSelectionMerge> _mergeSearchSelection(
-      SyncManifest remote) async {
-    final settings = await db.allSettings();
-    final liveNotebooks = {
-      for (final notebook in await db.listNotebooks()) notebook.id,
-      ...remote.notebooks.keys,
-    };
-    final deadNotes = <String>{};
+  List<SegRecord> _metaRecordsFromManifest(SyncManifest manifest) {
+    final records = <SegRecord>[];
+    if (manifest.appLock != null) {
+      records.add(SegRecord(
+        table: AppDb.syncKindAppLock,
+        id: 'app',
+        deleted: false,
+        updatedAt: (manifest.appLock!['updateAt'] as num?)?.toInt() ?? 0,
+        deviceId: 'legacy',
+        payload: manifest.appLock!,
+      ));
+    }
+    if (manifest.privacy != null) {
+      final lock = manifest.privacy!['lock'] as Map?;
+      records.add(SegRecord(
+        table: AppDb.syncKindPrivacy,
+        id: 'privacy',
+        deleted: false,
+        updatedAt: ((lock?['updateAt'] as num?)?.toInt()) ?? 0,
+        deviceId: 'legacy',
+        payload: manifest.privacy!,
+      ));
+    }
+    if (manifest.searchScope != null) {
+      records.add(SegRecord(
+        table: AppDb.syncKindSearchScope,
+        id: 'scope',
+        deleted: false,
+        updatedAt: manifest.searchScopeUpdateAt,
+        deviceId: 'legacy',
+        payload: {'ids': manifest.searchScope!.toList()..sort()},
+      ));
+    }
+    for (final entry in manifest.searchNoteExclusions.values) {
+      records.add(SegRecord(
+        table: AppDb.syncKindSearchExclude,
+        id: entry.notebookId,
+        deleted: false,
+        updatedAt: entry.updateAt,
+        deviceId: 'legacy',
+        payload: {'ids': entry.excludedNotes.toList()..sort()},
+      ));
+    }
+    return records;
+  }
+
+  Future<List<SegRecord>> _localSnapshot(String deviceId) async {
+    final deviceName = await legacy.deviceName();
+    final records = <SegRecord>[];
+    for (final notebook in await db.listNotebooks()) {
+      records.add(legacy.notebookRecord(notebook, deviceId, deviceName));
+    }
+    for (final note in await db.listAllNotes()) {
+      records.add(await legacy.noteRecord(note, deviceId, deviceName));
+    }
     for (final tomb in await db.listTombstones()) {
-      if (tomb.kind == AppDb.syncKindNotebook) {
-        liveNotebooks.remove(tomb.id);
-      }
-      if (tomb.kind == AppDb.syncKindNote) {
-        deadNotes.add(tomb.id);
-      }
+      records.add(SegRecord(
+        table: tomb.kind,
+        id: tomb.id,
+        deleted: true,
+        updatedAt: tomb.deletedAt,
+        deviceId: deviceId,
+        payload: const {},
+      ));
     }
-    remote.tombstones.forEach((id, tomb) {
-      if (tomb.kind == AppDb.syncKindNotebook) {
-        liveNotebooks.remove(id);
-      }
-      if (tomb.kind == AppDb.syncKindNote) {
-        deadNotes.add(id);
-      }
-    });
-
-    Set<String>? localScope;
-    var localScopeTs = 0;
-    final rawScope = settings[AppDb.searchScopeKey];
-    if (rawScope != null) {
-      localScope = rawScope.split(',').where((id) => id.isNotEmpty).toSet();
-      final rawTs = settings[AppDb.searchScopeUpdateAtKey];
-      if (rawTs == null) {
-        localScopeTs = db.clock();
-        await db.setSetting(AppDb.searchScopeUpdateAtKey, '$localScopeTs');
-        developer
-            .log('done, 本地搜索范围首次同步补时间戳, updateAt: $localScopeTs');
-      } else {
-        localScopeTs = int.tryParse(rawTs) ?? 0;
-      }
-    }
-    Set<String>? mergedScope;
-    var mergedScopeTs = 0;
-    if (remote.searchScope != null &&
-        (localScope == null ||
-            remote.searchScopeUpdateAt > localScopeTs)) {
-      mergedScope = remote.searchScope;
-      mergedScopeTs = remote.searchScopeUpdateAt;
-      final desired = mergedScope!.join(',');
-      if (desired != rawScope) {
-        await db.setSetting(AppDb.searchScopeKey, desired);
-        _stats.changedLocal = true;
-        developer.log(
-            'done, 搜索范围已随远端更新, count: ${mergedScope.length}, updateAt: $mergedScopeTs');
-      }
-      if (settings[AppDb.searchScopeUpdateAtKey] != '$mergedScopeTs') {
-        await db.setSetting(AppDb.searchScopeUpdateAtKey, '$mergedScopeTs');
-      }
-    } else if (localScope != null) {
-      mergedScope = localScope;
-      mergedScopeTs = localScopeTs;
-    }
-
-    final localExclusions = <String, Set<String>>{};
-    final localExclusionTs = <String, int>{};
-    settings.forEach((key, value) {
-      if (key.startsWith(AppDb.searchExcludeNotesPrefix)) {
-        final id = key.substring(AppDb.searchExcludeNotesPrefix.length);
-        final ids = value.split(',').where((e) => e.isNotEmpty).toSet();
-        if (ids.isNotEmpty) {
-          localExclusions[id] = ids;
-        }
-      } else if (key.startsWith(AppDb.searchExcludeUpdateAtPrefix)) {
-        final id = key.substring(AppDb.searchExcludeUpdateAtPrefix.length);
-        localExclusionTs[id] = int.tryParse(value) ?? 0;
-      }
-    });
-    final selectionIds = {
-      ...localExclusions.keys,
-      ...localExclusionTs.keys,
-      ...remote.searchNoteExclusions.keys,
-    };
-    final mergedSelections = <String, RemoteSearchSelection>{};
-    for (final id in selectionIds) {
-      _ensureAlive();
-      final localIds = localExclusions[id];
-      var localTs = localExclusionTs[id];
-      final remoteEntry = remote.searchNoteExclusions[id];
-      if (!liveNotebooks.contains(id)) {
-        if (localIds != null || localTs != null) {
-          await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
-          await db.deleteSetting('${AppDb.searchExcludeUpdateAtPrefix}$id');
-          _stats.changedLocal = true;
-          developer.log('done, 笔记本已删除清理本地搜索排除记录, notebookId: $id');
-        }
-        continue;
-      }
-      if (localIds != null && localTs == null) {
-        localTs = db.clock();
-        await db.setSetting(
-            '${AppDb.searchExcludeUpdateAtPrefix}$id', '$localTs');
-        developer.log(
-            'done, 本地搜索排除首次同步补时间戳, notebookId: $id, updateAt: $localTs');
-      }
-      final localHas = localIds != null || localTs != null;
-      final remoteWins = remoteEntry != null &&
-          (!localHas || remoteEntry.updateAt > (localTs ?? 0));
-      RemoteSearchSelection winner;
-      if (remoteWins) {
-        winner = remoteEntry;
-      } else {
-        if (!localHas) {
-          continue;
-        }
-        winner = RemoteSearchSelection(
-            notebookId: id,
-            excludedNotes: localIds ?? const {},
-            updateAt: localTs ?? 0);
-      }
-      final pruned = winner.excludedNotes.difference(deadNotes);
-      if (pruned.length != winner.excludedNotes.length) {
-        developer.log(
-            'done, 搜索排除清理已删笔记, notebookId: $id, removed: ${winner.excludedNotes.length - pruned.length}');
-        winner = RemoteSearchSelection(
-            notebookId: id,
-            excludedNotes: pruned,
-            updateAt: winner.updateAt);
-      }
-      final desired = winner.excludedNotes.isEmpty
-          ? null
-          : (winner.excludedNotes.toList()..sort()).join(',');
-      final current =
-          localIds == null ? null : (localIds.toList()..sort()).join(',');
-      if (desired != current) {
-        if (desired == null) {
-          await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}$id');
-        } else {
-          await db.setSetting('${AppDb.searchExcludeNotesPrefix}$id', desired);
-        }
-        _stats.changedLocal = true;
-        developer.log(
-            'done, 搜索排除已对齐合并结果, notebookId: $id, excludedCount: ${winner.excludedNotes.length}, updateAt: ${winner.updateAt}, remoteWins: $remoteWins');
-      }
-      if (localTs != winner.updateAt) {
-        await db.setSetting(
-            '${AppDb.searchExcludeUpdateAtPrefix}$id', '${winner.updateAt}');
-      }
-      mergedSelections[id] = winner;
-    }
-    return _SearchSelectionMerge(
-        mergedScope?.where(liveNotebooks.contains).toSet(),
-        mergedScopeTs,
-        mergedSelections);
+    records.addAll(await legacy.metaRecords(deviceId));
+    return records;
   }
 
-  Future<void> _rebuildSearchSelection(SyncManifest remote) async {
+  Future<void> migrateIfNeeded(RemoteStore store) async {
+    if (await db.getSetting(AppDb.syncSegMigratedKey) == '1') {
+      return;
+    }
+    final deviceId = await db.deviceId();
+    final snapshot = await _localSnapshot(deviceId);
+    final head = await _remoteHead(store, deviceId);
+    if (head != null) {
+      final consumedKey = '${AppDb.syncDeviceSeqPrefix}$deviceId';
+      if (await db.getSetting(consumedKey) == null) {
+        await db.setSetting(consumedKey, '${head.latestSeq}');
+        developer.log(
+            'done, 远端已有本设备段日志按已消费对齐, device: $deviceId, latestSeq: ${head.latestSeq}');
+      }
+    } else if (snapshot.isNotEmpty) {
+      await _writeBaseline(store, deviceId, snapshot, 1);
+      developer.log(
+          'done, 存量本地数据已迁成段日志基线, device: $deviceId, records: ${snapshot.length}');
+    }
+    final cursorMs = await db.maxSyncModifiedAt();
+    await db.setSetting(AppDb.syncUploadCursorMsKey, '$cursorMs');
+    await db.setSetting(AppDb.syncUploadCursorIdKey, '');
+    await db.clearSyncStates();
+    for (final record in snapshot) {
+      await db.setSyncState(record.key, record.table, record.toJson());
+    }
+    await db.setSetting(AppDb.syncSegMigratedKey, '1');
+  }
+
+  Future<void> _writeBaseline(RemoteStore store, String deviceId,
+      List<SegRecord> snapshot, int seq) async {
+    final now = db.clock();
+    await _uploadBlobs(snapshot);
+    await store.write(
+        SegLayout.baselineKey(deviceId, seq),
+        Uint8List.fromList(
+            utf8.encode(SegLayout.encodeBaseline(snapshot, now))));
+    await store.write(
+        SegLayout.headKey(deviceId),
+        Uint8List.fromList(utf8.encode(SegLayout.encodeHead(SegHead(
+            latestSeq: seq, baselineSeq: seq, compactAt: now, headVer: seq)))));
+  }
+
+  Future<void> _repushIfRemoteEmpty(RemoteStore store) async {
+    final ids = await store.listDevices();
+    for (final id in ids) {
+      if (await _remoteHead(store, id) != null) {
+        return;
+      }
+    }
+    final deviceId = await db.deviceId();
+    final snapshot = await _localSnapshot(deviceId);
+    if (snapshot.isEmpty) {
+      return;
+    }
+    developer.log(
+        'skip, 远端无任何设备 head 但本地有数据, 保护本地并反向重建远端基线, records: ${snapshot.length}');
+    await _writeBaseline(store, deviceId, snapshot, 1);
+    final cursorMs = await db.maxSyncModifiedAt();
+    await db.setSetting(AppDb.syncUploadCursorMsKey, '$cursorMs');
+    await db.setSetting(AppDb.syncUploadCursorIdKey, '');
+    _stats.changedLocal = true;
+  }
+
+  Future<int> _push({RemoteStore? store}) async {
+    store ??= _store;
+    if (store == null || await db.getSetting(AppDb.syncSegMigratedKey) != '1') {
+      return 0;
+    }
+    final deviceId = await db.deviceId();
+    var cursorMs =
+        int.tryParse(await db.getSetting(AppDb.syncUploadCursorMsKey) ?? '') ?? 0;
+    var cursorId = await db.getSetting(AppDb.syncUploadCursorIdKey) ?? '';
+    var total = 0;
+    SegHead? head;
+    while (true) {
+      _ensureAlive();
+      final items = await _collectChanges(cursorMs, cursorId, deviceId);
+      if (items.isEmpty) {
+        break;
+      }
+      final batch = [for (final item in items) item.record];
+      head ??= await _remoteHead(store, deviceId) ?? const SegHead(latestSeq: 0);
+      final seq = head.latestSeq + 1;
+      await _uploadBlobs(batch);
+      await store.write(SegLayout.segmentKey(deviceId, seq),
+          Uint8List.fromList(utf8.encode(SegLayout.encodeSegment(batch))));
+      head = SegHead(
+        latestSeq: seq,
+        baselineSeq: head.baselineSeq,
+        compactAt: head.compactAt,
+        headVer: seq,
+      );
+      await store.write(SegLayout.headKey(deviceId),
+          Uint8List.fromList(utf8.encode(SegLayout.encodeHead(head))));
+      for (final record in batch) {
+        await db.setSyncState(record.key, record.table, record.toJson());
+        if (record.table == AppDb.syncKindNote && !record.deleted) {
+          _stats.uploadedNotes++;
+          developer.log(
+              'done, 笔记已推送, noteId: ${record.id}, seq: $seq, contentBytes: ${utf8.encode(record.payload['content'] as String? ?? '').length}');
+        }
+      }
+      final last = items.last;
+      cursorMs = last.modifiedAt;
+      cursorId = last.record.key;
+      await db.setSetting(AppDb.syncUploadCursorMsKey, '$cursorMs');
+      await db.setSetting(AppDb.syncUploadCursorIdKey, cursorId);
+      total += batch.length;
+      if (items.length < AppDb.syncPushBatchLimit) {
+        break;
+      }
+    }
+    return total;
+  }
+
+  Future<List<_PushItem>> _collectChanges(
+      int cursorMs, String cursorId, String deviceId) async {
+    final deviceName = await legacy.deviceName();
+    final conflicts = await db.conflictNoteIds();
+    final candidates = <_PushItem>[];
+    for (final notebook
+        in await db.notebooksChangedAfter(cursorMs, afterId: cursorId)) {
+      candidates.add(_PushItem(
+          legacy.notebookRecord(notebook, deviceId, deviceName),
+          notebook.syncModifiedAt));
+    }
+    for (final note
+        in await db.notesChangedAfter(cursorMs, afterId: cursorId)) {
+      if (conflicts.contains(note.id)) {
+        developer.log('skip, 笔记存在未裁决冲突不推送, noteId: ${note.id}');
+        continue;
+      }
+      candidates.add(_PushItem(
+          await legacy.noteRecord(note, deviceId, deviceName),
+          note.syncModifiedAt));
+    }
+    for (final tomb in await db.listTombstones()) {
+      if (tomb.deletedAt > cursorMs ||
+          (tomb.deletedAt == cursorMs && tomb.id.compareTo(cursorId) > 0)) {
+        candidates.add(_PushItem(
+            SegRecord(
+              table: tomb.kind,
+              id: tomb.id,
+              deleted: true,
+              updatedAt: tomb.deletedAt,
+              deviceId: deviceId,
+              payload: const {},
+            ),
+            tomb.deletedAt));
+      }
+    }
+    final metaRecords = await legacy.metaRecords(deviceId);
+    final metaKeys = <String>{};
+    for (final record in metaRecords) {
+      metaKeys.add(record.key);
+      final pruned = await _prunedMeta(record);
+      candidates.add(_PushItem(pruned,
+          pruned.updatedAt > cursorMs ? pruned.updatedAt : cursorMs + 1));
+    }
+    final metaKinds = [
+      AppDb.syncKindAppLock,
+      AppDb.syncKindPrivacy,
+      AppDb.syncKindSearchScope,
+      AppDb.syncKindSearchExclude,
+    ];
+    for (final state in await db.syncStatesOfKinds(metaKinds)) {
+      if (metaKeys.contains(state.id)) {
+        continue;
+      }
+      final at = db.clock() > cursorMs ? db.clock() : cursorMs + 1;
+      candidates.add(_PushItem(
+          SegRecord(
+            table: state.kind,
+            id: state.id.split('/').last,
+            deleted: true,
+            updatedAt: at,
+            deviceId: deviceId,
+            payload: const {},
+          ),
+          at));
+      developer.log('done, 本地设置已删除随同步传播, key: ${state.id}');
+    }
+    final changed = <_PushItem>[];
+    for (final item in candidates) {
+      _ensureAlive();
+      final record = item.record;
+      if (record.table == AppDb.syncKindNote) {
+        final pushed = await legacy.pushableNoteRecord(record);
+        if (pushed == null) {
+          continue;
+        }
+        if (await _matchesState(pushed)) {
+          continue;
+        }
+        changed.add(_PushItem(pushed, item.modifiedAt));
+        continue;
+      }
+      if (await _matchesState(record)) {
+        continue;
+      }
+      changed.add(item);
+    }
+    changed.sort((a, b) {
+      final byMs = a.modifiedAt.compareTo(b.modifiedAt);
+      return byMs != 0 ? byMs : a.record.key.compareTo(b.record.key);
+    });
+    return changed.take(AppDb.syncPushBatchLimit).toList();
+  }
+
+  Future<SegRecord> _prunedMeta(SegRecord record) async {
+    if (record.table != AppDb.syncKindSearchExclude &&
+        record.table != AppDb.syncKindSearchScope) {
+      return record;
+    }
+    final ids = [
+      for (final id in (record.payload['ids'] as List? ?? const []))
+        id as String,
+    ];
+    final deadNotes = <String>{
+      for (final tomb in await db.listTombstones())
+        if (tomb.kind == AppDb.syncKindNote) tomb.id,
+    };
+    final kept = <String>[];
+    for (final id in ids) {
+      if (record.table == AppDb.syncKindSearchExclude) {
+        if (deadNotes.contains(id)) {
+          continue;
+        }
+      } else {
+        if (deadNotes.contains(id) || await db.findNotebook(id) == null) {
+          continue;
+        }
+      }
+      kept.add(id);
+    }
+    if (kept.length == ids.length) {
+      return record;
+    }
+    final ts = db.clock() > record.updatedAt ? db.clock() : record.updatedAt + 1;
+    if (record.table == AppDb.syncKindSearchExclude) {
+      if (kept.isEmpty) {
+        await db.deleteSetting(
+            '${AppDb.searchExcludeNotesPrefix}${record.id}');
+      } else {
+        await db.setSetting(
+            '${AppDb.searchExcludeNotesPrefix}${record.id}', kept.join(','));
+      }
+      await db.setSetting(
+          '${AppDb.searchExcludeUpdateAtPrefix}${record.id}', '$ts');
+    } else {
+      await db.setSetting(AppDb.searchScopeKey, kept.join(','));
+      await db.setSetting(AppDb.searchScopeUpdateAtKey, '$ts');
+    }
+    developer.log(
+        'done, 搜索选择清理已删对象, kind: ${record.table}, id: ${record.id}, removed: ${ids.length - kept.length}, updateAt: ${record.updatedAt} -> $ts');
+    return SegRecord(
+      table: record.table,
+      id: record.id,
+      deleted: false,
+      updatedAt: ts,
+      deviceId: record.deviceId,
+      payload: {'ids': kept},
+    );
+  }
+
+  Future<void> _clearSearchSelectionSettings() async {
     final settings = await db.allSettings();
     for (final key in settings.keys) {
       if (key == AppDb.searchScopeKey ||
@@ -1154,51 +843,85 @@ class SyncEngine extends ChangeNotifier {
         await db.deleteSetting(key);
       }
     }
-    if (remote.searchScope != null) {
-      await db.setSetting(
-          AppDb.searchScopeKey, remote.searchScope!.join(','));
-      await db.setSetting(
-          AppDb.searchScopeUpdateAtKey, '${remote.searchScopeUpdateAt}');
-    }
-    for (final entry in remote.searchNoteExclusions.values) {
-      if (entry.excludedNotes.isNotEmpty) {
-        await db.setSetting(
-            '${AppDb.searchExcludeNotesPrefix}${entry.notebookId}',
-            (entry.excludedNotes.toList()..sort()).join(','));
-      }
-      await db.setSetting(
-          '${AppDb.searchExcludeUpdateAtPrefix}${entry.notebookId}',
-          '${entry.updateAt}');
-    }
-    developer.log(
-        'done, 搜索选择已按远端重建, scopeCount: ${remote.searchScope?.length ?? 0}, exclusionNotebooks: ${remote.searchNoteExclusions.length}');
   }
 
-  Future<String?> _readContent(RemoteStore store, String noteId) async {
-    final read = await store.read(contentFileOf(noteId));
-    if (read.missing) {
-      developer.log('fail, 远端笔记正文文件缺失, noteId: $noteId');
-      return null;
+  Future<bool> _matchesState(SegRecord record) async {
+    final state = await db.syncStateOf(record.key);
+    if (state == null) {
+      return false;
     }
-    return utf8.decode(read.object!.bytes);
+    final base = SegRecord.fromJson(
+        (jsonDecode(state.baseJson) as Map).cast<String, dynamic>());
+    return sameSegPayload(record, base);
   }
 
-  Future<void> _downloadAssets(
-      RemoteStore store, SyncManifest remote, List<String> ids) async {
+  Future<void> _uploadBlobs(List<SegRecord> batch) async {
+    final store = _store;
     final attachments = _attachments();
-    if (attachments == null || ids.isEmpty) {
+    if (store == null || attachments == null) {
+      return;
+    }
+    final ids = <String>{};
+    for (final record in batch) {
+      if (record.table != AppDb.syncKindNote || record.deleted) {
+        continue;
+      }
+      for (final id in (record.payload['assets'] as List? ?? const [])) {
+        ids.add(id as String);
+      }
+    }
+    for (final id in ids) {
+      _ensureAlive();
+      final file = attachments.keyFileOf(id);
+      if (!await file.exists()) {
+        developer.log('skip, 本地附件缺失无法上传, assetId: $id');
+        continue;
+      }
+      final isEnc = id.startsWith(AttachmentStore.encPrefix);
+      final exists = await store.read(SegLayout.blobKey(id));
+      final bytes = await attachments.readKey(id);
+      if (bytes == null) {
+        developer.log('skip, 本地附件缺失无法上传, assetId: $id');
+        continue;
+      }
+      if (!exists.missing) {
+        if (!isEnc || listEquals(exists.object?.bytes, bytes)) {
+          continue;
+        }
+      }
+      if (isEnc && !await legacy.canUploadEncryptedAsset(id)) {
+        continue;
+      }
+      await store.write(SegLayout.blobKey(id), bytes);
+      final name = await attachments.nameOfKey(id);
+      if (name != null && name.isNotEmpty) {
+        await store.write('${SegLayout.blobKey(id)}.name',
+            Uint8List.fromList(utf8.encode(name)));
+      }
+      _stats.uploadedAssets++;
+      developer.log('done, 附件已上传, assetId: $id, size: ${bytes.length}');
+    }
+  }
+
+  Future<void> _downloadAssets(List<String> ids) async {
+    final store = _store;
+    final attachments = _attachments();
+    if (store == null || attachments == null || ids.isEmpty) {
       return;
     }
     for (final id in ids) {
       if (await attachments.keyFileOf(id).exists()) {
         continue;
       }
-      final read = await store.read(assetFileOf(id));
-      if (read.missing) {
+      final read = await store.read(SegLayout.blobKey(id));
+      if (read.missing || read.object == null) {
         developer.log('fail, 远端附件文件缺失跳过, assetId: $id');
         continue;
       }
-      final name = remote.assetNames[id] ?? id;
+      final nameRead = await store.read('${SegLayout.blobKey(id)}.name');
+      final name = nameRead.missing || nameRead.object == null
+          ? id
+          : utf8.decode(nameRead.object!.bytes);
       if (id.startsWith(AttachmentStore.encPrefix)) {
         await attachments.saveRaw(id, read.object!.bytes, name);
       } else {
@@ -1210,253 +933,602 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
-  Future<String> _deviceName() async {
-    final saved = await db.getSetting(AppDb.syncDeviceNameKey);
-    if (saved != null && saved.isNotEmpty) {
-      return saved;
-    }
-    if (!kIsWeb) {
-      try {
-        final host = Platform.localHostname;
-        if (host.isNotEmpty) {
-          return host;
-        }
-      } catch (err) {
-        developer.log('skip, 读取主机名失败用默认设备名, err: $err');
+  List<SegRecord> _ordered(List<SegRecord> records) {
+    final liveNotebooks = <SegRecord>[];
+    final liveNotes = <SegRecord>[];
+    final deadNotes = <SegRecord>[];
+    final deadNotebooks = <SegRecord>[];
+    final rest = <SegRecord>[];
+    for (final record in records) {
+      if (record.table == AppDb.syncKindNotebook) {
+        (record.deleted ? deadNotebooks : liveNotebooks).add(record);
+      } else if (record.table == AppDb.syncKindNote) {
+        (record.deleted ? deadNotes : liveNotes).add(record);
+      } else {
+        rest.add(record);
       }
     }
-    return '未命名设备';
+    return [
+      ...liveNotebooks,
+      ...liveNotes,
+      ...deadNotes,
+      ...deadNotebooks,
+      ...rest,
+    ];
   }
 
-  Future<_PushResult?> _push(
-      RemoteStore store, SyncManifest remote, String? remoteRaw) async {
-    final deviceId = await db.deviceId();
-    final deviceName = await _deviceName();
-    final states = await db.syncStateMap();
-    final conflicts = await db.conflictNoteIds();
-    final attachments = _attachments();
-    final mergedApp = _newerLock(
-        PasswordLock.parse(await db.getSetting(AppDb.appLockKey)),
-        remote.appLock == null
-            ? null
-            : PasswordLock.fromJson(remote.appLock!));
-    final mergedPrivacy = _newerPrivacy(
-        PrivacySpaceRef.parse(await db.getSetting(AppDb.privacySpaceKey)),
-        remote.privacy == null
-            ? null
-            : PrivacySpaceRef.fromJson(remote.privacy!));
-    await _adoptLockMarkers(mergedApp, mergedPrivacy);
-    final selection = await _mergeSearchSelection(remote);
-    final merged = SyncManifest(
-      updatedAt: remote.updatedAt,
-      notebooks: {...remote.notebooks},
-      notes: {...remote.notes},
-      assets: {...remote.assets},
-      assetNames: {...remote.assetNames},
-      tombstones: {...remote.tombstones},
-      appLock: mergedApp?.toJson(),
-      privacy: mergedPrivacy?.toJson(),
-      searchScope: selection.scope,
-      searchScopeUpdateAt: selection.scopeUpdateAt,
-      searchNoteExclusions: selection.selections,
-    );
-    final referencedAssets = <String>{};
-
-    for (final notebook in await db.listNotebooks()) {
+  Future<void> _applyRecords(List<SegRecord> records) async {
+    for (final record in _ordered(records)) {
       _ensureAlive();
-      final state = states[notebook.id];
-      final localJson = _localNotebookJson(notebook, deviceId, deviceName);
-      final existing = merged.notebooks[notebook.id];
-      final baselineMatches =
-          state != null && _samePayload(_decode(state.baseJson), localJson);
-      if (baselineMatches &&
-          existing != null &&
-          _samePayload(existing.toJson(), localJson)) {
-        continue;
+      switch (record.table) {
+        case AppDb.syncKindNotebook:
+          await _applyNotebook(record);
+        case AppDb.syncKindNote:
+          await _applyNote(record);
+        case AppDb.syncKindAppLock:
+          await _applyAppLock(record);
+        case AppDb.syncKindPrivacy:
+          await _applyPrivacy(record);
+        case AppDb.syncKindSearchScope:
+          await _applySearchScope(record);
+        case AppDb.syncKindSearchExclude:
+          await _applySearchExclude(record);
+        case SegLayout.metaTable:
+          break;
+        default:
+          developer.log('skip, 未知段记录类型忽略, table: ${record.table}, id: ${record.id}');
       }
-      merged.notebooks[notebook.id] = RemoteNotebook.fromJson(localJson);
-      merged.tombstones.remove(notebook.id);
-      await db.setSyncState(notebook.id, AppDb.syncKindNotebook, localJson);
     }
+  }
 
-    for (final note in await db.listAllNotes()) {
-      _ensureAlive();
-      final refs =
-          AppDb.assetKeysOf(note.content, note.assetRefs).toList()..sort();
-      referencedAssets.addAll(refs);
-      if (conflicts.contains(note.id)) {
-        developer.log('skip, 笔记存在未裁决冲突不推送, noteId: ${note.id}');
-        continue;
-      }
-      final state = states[note.id];
-      final base = state == null ? null : _decode(state.baseJson);
-      final localMeta = _localNoteJson(note, refs, deviceId, deviceName);
-      final localAssetHashes = await _localEncHashes(refs);
-      final fullLocal = {
-        ...localMeta,
-        'content': note.content,
-        if (localAssetHashes.isNotEmpty) 'assetHashes': localAssetHashes,
-      };
-      final existing = merged.notes[note.id];
-      var baselineMatches = state != null && _samePayload(base!, fullLocal);
-      if (!baselineMatches && state != null) {
-        final baseMap = base!;
-        final metaEqual = baseMap['content'] == note.content &&
-            _samePayload(_stripLocalOnly(baseMap), _stripLocalOnly(fullLocal));
-        if (metaEqual) {
-          for (final assetId in refs) {
-            if (!assetId.startsWith(AttachmentStore.encPrefix)) {
-              continue;
-            }
-            final scope = ContentVault.scopeOfAssetKey(assetId);
-            final bytes = await attachments?.readKey(assetId);
-            if (scope == null || bytes == null || vault == null) {
-              continue;
-            }
-            if (await vault!.decryptBytesNewest(scope, bytes) == null) {
-              baselineMatches = true;
-              break;
-            }
-          }
-        }
-      }
-      if (baselineMatches &&
-          existing != null &&
-          _samePayload(existing.toJson(), localMeta)) {
-        merged.assets.addAll(refs);
-        continue;
-      }
-      final baseHashes =
-          (base?['assetHashes'] as Map?)?.cast<String, dynamic>() ?? {};
-      for (final assetId in refs) {
-        final isEnc = assetId.startsWith(AttachmentStore.encPrefix);
-        if (merged.assets.contains(assetId) && !isEnc) {
-          continue;
-        }
-        final bytes = await attachments?.readKey(assetId);
-        if (bytes == null) {
+  Future<void> _applyNotebook(SegRecord record) async {
+    final local = await db.findNotebook(record.id);
+    final localTomb = await _tombstoneOf(record.id);
+    if (record.deleted) {
+      if (local != null) {
+        final notesInside = (await db.listAllNotes())
+            .where((n) => n.notebookId == record.id && n.deletedAt == null)
+            .length;
+        if (local.updateAt > record.updatedAt || notesInside > 0) {
           developer.log(
-              'skip, 本地附件缺失无法上传, noteId: ${note.id}, assetId: $assetId');
-          continue;
+              'hit, 远端已删笔记本但本地有改动或非空按本地优先保留, notebookId: ${record.id}, notesInside: $notesInside');
+          await db.setSyncState(record.key, record.table, record.toJson());
+          return;
         }
-        if (isEnc) {
-          final scope = ContentVault.scopeOfAssetKey(assetId);
-          final lock = scope == null ? null : await vault?.lockForScope(scope);
-          if (scope == null ||
-              vault == null ||
-              lock == null ||
-              !vault!.canSeal(scope, lock)) {
-            developer.log(
-                'skip, 缓存密钥盐与当前锁不匹配不推送加密附件, noteId: ${note.id}, assetId: $assetId');
-            continue;
-          }
-          if (await vault!.decryptBytesNewest(scope, bytes) == null) {
-            developer.log(
-                'skip, 本地加密附件为旧盐密文不推送, noteId: ${note.id}, assetId: $assetId');
-            continue;
-          }
-          if (merged.assets.contains(assetId) &&
-              baseHashes[assetId] == localAssetHashes[assetId]) {
-            continue;
-          }
-        }
-        await store.write(assetFileOf(assetId), bytes);
-        merged.assets.add(assetId);
-        _stats.uploadedAssets++;
-        final name = await attachments?.nameOfKey(assetId);
-        if (name != null && name.isNotEmpty) {
-          merged.assetNames[assetId] = name;
-        }
-        developer.log(
-            'done, 附件已上传, assetId: $assetId, size: ${bytes.length}');
+        await db.applyRemoteHardDeleteNotebook(record.id);
       }
-      await store.write(contentFileOf(note.id),
-          Uint8List.fromList(utf8.encode(note.content)));
-      merged.notes[note.id] = RemoteNote.fromJson(localMeta);
-      merged.tombstones.remove(note.id);
-      merged.assets.addAll(refs);
-      await db.setSyncState(note.id, AppDb.syncKindNote, fullLocal);
-      _stats.uploadedNotes++;
-      developer.log(
-          'done, 笔记已推送, noteId: ${note.id}, contentBytes: ${utf8.encode(note.content).length}');
+      if (localTomb == null || localTomb.deletedAt < record.updatedAt) {
+        await db.addTombstoneAt(record.id, record.table, record.updatedAt);
+      }
+      await db.setSyncState(record.key, record.table, record.toJson());
+      _stats.changedLocal = true;
+      return;
     }
-
-    final tombstoneCutoff =
-        db.clock() - AppDb.tombstoneRetentionDays * AppDb.msPerDay;
-    for (final tomb in await db.listTombstones()) {
-      _ensureAlive();
-      if (tomb.deletedAt < tombstoneCutoff) {
-        continue;
-      }
-      final existing = merged.tombstones[tomb.id];
-      if (existing == null || existing.deletedAt < tomb.deletedAt) {
-        merged.tombstones[tomb.id] = RemoteTombstone(
-            id: tomb.id, kind: tomb.kind, deletedAt: tomb.deletedAt);
-      }
-      merged.notebooks.remove(tomb.id);
-      if (merged.notes.remove(tomb.id) != null &&
-          !remote.tombstones.containsKey(tomb.id)) {
-        await store.remove(contentFileOf(tomb.id));
+    if (localTomb != null && localTomb.deletedAt >= record.updatedAt) {
+      return;
+    }
+    if (local != null) {
+      final localRecord = SegRecord(
+        table: AppDb.syncKindNotebook,
+        id: local.id,
+        deleted: false,
+        updatedAt: local.updateAt,
+        deviceId: '',
+        payload: {
+          'id': local.id,
+          'name': local.name,
+          'color': local.color,
+          if (local.sortKey != null) 'sortKey': local.sortKey,
+          if (local.lock != null) 'lock': local.lock,
+          'createAt': local.createAt,
+          'updateAt': local.updateAt,
+        },
+      );
+      if (sameSegPayload(record, localRecord) ||
+          !record.winsOver(localRecord)) {
+        await db.setSyncState(record.key, record.table, record.toJson());
+        return;
       }
     }
-    for (final id in merged.tombstones.keys.toList()) {
-      if (merged.notes.containsKey(id) || merged.notebooks.containsKey(id)) {
-        merged.tombstones.remove(id);
-        await db.removeTombstone(id);
-        developer.log('hit, 实体已复活移除远端墓碑, id: $id');
-      }
+    await db.applyRemoteNotebook(
+        record.id,
+        record.payload['name'] as String? ?? '',
+        (record.payload['color'] as num?)?.toInt() ?? 0,
+        (record.payload['sortKey'] as num?)?.toInt(),
+        (record.payload['createAt'] as num?)?.toInt() ?? 0,
+        record.updatedAt,
+        lock: record.payload['lock'] as String?);
+    if (localTomb != null) {
+      await db.removeTombstone(record.id);
     }
-
-    final liveAssets = <String>{...referencedAssets};
-    for (final entry in merged.notes.values) {
-      liveAssets.addAll(entry.assets);
-    }
-    for (final assetId in merged.assets.toList()) {
-      if (!liveAssets.contains(assetId)) {
-        await store.remove(assetFileOf(assetId));
-        merged.assets.remove(assetId);
-        developer.log('done, 远端孤儿附件已清理, assetId: $assetId');
-      }
-    }
-    for (final id in merged.assetNames.keys.toList()) {
-      if (!merged.assets.contains(id)) {
-        merged.assetNames.remove(id);
-      }
-    }
-
-    merged.updatedAt = db.clock();
-    final raw = merged.encode();
-    if (remoteRaw == null && merged.isEmpty) {
-      developer.log('skip, 本地与远端均为空不写 manifest');
-      return null;
-    }
-    if (remoteRaw != null) {
-      final previous = SyncManifest.decode(remoteRaw);
-      previous.updatedAt = merged.updatedAt;
-      if (previous.encode() == raw) {
-        developer.log('skip, 本地远端均无变化不写 manifest 零上传流量');
-        return null;
-      }
-    }
-    final etag = await store.write(
-        manifestFile, Uint8List.fromList(utf8.encode(raw)));
-    developer.log(
-        'done, manifest 已推送, notebooks: ${merged.notebooks.length}, notes: ${merged.notes.length}, assets: ${merged.assets.length}, tombstones: ${merged.tombstones.length}');
-    return _PushResult(raw: raw, etag: etag);
+    await db.setSyncState(record.key, record.table, record.toJson());
+    _stats.changedLocal = true;
   }
 
-  Future<String?> _plainForMerge(String text) async {
-    if (!ContentCipher.isEncrypted(text)) {
-      return text;
+  Future<Tombstone?> _tombstoneOf(String id) async {
+    for (final tomb in await db.listTombstones()) {
+      if (tomb.id == id) {
+        return tomb;
+      }
     }
-    return vault?.plainOfAsync(text);
+    return null;
+  }
+
+  Future<void> _applyNote(SegRecord record) async {
+    if (!record.deleted) {
+      final notebookId = record.payload['notebookId'] as String? ?? '';
+      if (await db.findNotebook(notebookId) == null) {
+        developer.log(
+            'skip, 笔记本记录缺失跳过孤儿笔记, noteId: ${record.id}, notebookId: $notebookId');
+        return;
+      }
+    }
+    final local = await db.findNote(record.id);
+    final localTomb = await _tombstoneOf(record.id);
+    if (record.deleted) {
+      if (local != null) {
+        final state = await db.syncStateOf(record.key);
+        final baseAt = state == null
+            ? null
+            : ((jsonDecode(state.baseJson) as Map)['updatedAt'] as num?)
+                ?.toInt();
+        if (baseAt == null || local.updateAt > baseAt) {
+          developer.log(
+              'hit, 远端已删但本地基线后有改动按本地优先复活, noteId: ${record.id}, localUpdateAt: ${local.updateAt}, remoteDeletedAt: ${record.updatedAt}');
+          await db.setSyncState(record.key, record.table, record.toJson());
+          return;
+        }
+        await db.applyRemoteHardDeleteNote(record.id);
+      }
+      if (localTomb == null || localTomb.deletedAt < record.updatedAt) {
+        await db.addTombstoneAt(record.id, record.table, record.updatedAt);
+      }
+      await db.setSyncState(record.key, record.table, record.toJson());
+      _stats.changedLocal = true;
+      return;
+    }
+    if (localTomb != null && localTomb.deletedAt >= record.updatedAt) {
+      return;
+    }
+    final remoteContent = record.payload['content'] as String? ?? '';
+    final assets =
+        [for (final id in (record.payload['assets'] as List? ?? const [])) id as String];
+    final state = await db.syncStateOf(record.key);
+    final base = state == null
+        ? null
+        : SegRecord.fromJson(
+            (jsonDecode(state.baseJson) as Map).cast<String, dynamic>());
+    if (local == null) {
+      await _downloadAssets(assets);
+      await db.applyRemoteNote(
+          record.id,
+          record.payload['notebookId'] as String? ?? '',
+          record.payload['title'] as String? ?? '',
+          remoteContent,
+          (record.payload['sortKey'] as num?)?.toInt(),
+          (record.payload['createAt'] as num?)?.toInt() ?? 0,
+          record.updatedAt,
+          (record.payload['deletedAt'] as num?)?.toInt(),
+          lock: record.payload['lock'] as String?,
+          format: record.payload['format'] as String? ?? 'markdown',
+          assetRefs: AppDb.encodeAssetKeys(assets));
+      if (localTomb != null) {
+        await db.removeTombstone(record.id);
+      }
+      await db.setSyncState(record.key, record.table, record.toJson());
+      _stats.changedLocal = true;
+      _stats.downloadedNotes++;
+      return;
+    }
+    final localRecord = await legacy.noteRecord(
+        local, await db.deviceId(), await legacy.deviceName());
+    final localContent = localRecord.payload['content'] as String? ?? '';
+    final baseContent = base?.payload['content'] as String?;
+    if (localContent == remoteContent &&
+        _metaEqual(localRecord.payload, record.payload)) {
+      await db.setSyncState(record.key, record.table, record.toJson());
+      return;
+    }
+    final localChanged = base == null ||
+        localContent != baseContent ||
+        !_metaEqual(localRecord.payload, base.payload);
+    final remoteChanged = base == null ||
+        remoteContent != baseContent ||
+        !_metaEqual(record.payload, base.payload);
+    if (localChanged && !remoteChanged) {
+      return;
+    }
+    if (!localChanged) {
+      await _downloadAssets(assets);
+      await db.applyRemoteNote(
+          record.id,
+          record.payload['notebookId'] as String? ?? '',
+          record.payload['title'] as String? ?? '',
+          remoteContent,
+          (record.payload['sortKey'] as num?)?.toInt(),
+          (record.payload['createAt'] as num?)?.toInt() ?? 0,
+          record.updatedAt,
+          (record.payload['deletedAt'] as num?)?.toInt(),
+          lock: record.payload['lock'] as String?,
+          format: record.payload['format'] as String? ?? 'markdown',
+          assetRefs: AppDb.encodeAssetKeys(assets));
+      await db.setSyncState(record.key, record.table, record.toJson());
+      _stats.changedLocal = true;
+      _stats.downloadedNotes++;
+      developer.log('done, 笔记拉取远端更新, noteId: ${record.id}');
+      return;
+    }
+    await _mergeNote(record, local, localRecord, base, remoteContent, assets);
+  }
+
+  bool _metaEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
+    Map<String, dynamic> strip(Map<String, dynamic> json) =>
+        Map<String, dynamic>.from(json)..remove('content');
+    return canonicalJson(stripVolatilePayload(strip(a))) ==
+        canonicalJson(stripVolatilePayload(strip(b)));
+  }
+
+  Future<void> _mergeNote(SegRecord record, Note local, SegRecord localRecord,
+      SegRecord? base, String remoteContent, List<String> assets) async {
+    var baseText = base?.payload['content'] as String? ?? '';
+    var localText = local.content;
+    var remoteText = remoteContent;
+    String? mergeScope;
+    if (ContentCipher.isEncrypted(baseText) ||
+        ContentCipher.isEncrypted(localText) ||
+        ContentCipher.isEncrypted(remoteText)) {
+      final basePlain = await vault?.plainOfAsync(baseText);
+      final localPlain = await vault?.plainOfAsync(localText);
+      final remotePlain = await vault?.plainOfAsync(remoteText);
+      if (basePlain == null || localPlain == null || remotePlain == null) {
+        await db.setConflict(record.id, {
+          'remoteMeta': record.payload,
+          'remoteContent': remoteContent,
+          'localUpdateAt': local.updateAt,
+          'segments': [
+            {'conflict': true, 'local': localText, 'remote': remoteText},
+          ],
+        });
+        await _downloadAssets(assets);
+        _stats.changedLocal = true;
+        developer.log('hit, 加密笔记缺密钥无法合并保留两份待解锁裁决, noteId: ${record.id}');
+        return;
+      }
+      baseText = basePlain;
+      localText = localPlain;
+      remoteText = remotePlain;
+      mergeScope = ContentCipher.scopeOf(local.content) ??
+          ContentCipher.scopeOf(remoteContent);
+    }
+    final merge = await diff3MergeAsync(baseText, localText, remoteText);
+    final resolved = record.winsOver(localRecord) ? record : localRecord;
+    if (!merge.hasConflict) {
+      var merged = merge.autoMerged;
+      var mergedRefs =
+          AppDb.encodeAssetKeys(AttachmentStore.referencedIds(merged));
+      if (mergeScope != null &&
+          vault != null &&
+          await vault!.canSealScope(mergeScope)) {
+        await vault!.ensureEncryptedAssets(
+            mergeScope, AttachmentStore.referencedIds(merged));
+        merged = await vault!.sealContentAsync(merged, mergeScope);
+        mergedRefs = vault!.assetKeysFor(mergeScope, merge.autoMerged);
+      } else if (mergeScope != null) {
+        developer.log(
+            'skip, 缓存密钥盐与当前锁不匹配不做合并密封, noteId: ${record.id}, scope: $mergeScope');
+      }
+      await _downloadAssets(assets);
+      final mergedUpdateAt = db.clock();
+      await db.applyRemoteNote(
+          record.id,
+          resolved.payload['notebookId'] as String? ?? local.notebookId,
+          resolved.payload['title'] as String? ?? local.title,
+          merged,
+          (resolved.payload['sortKey'] as num?)?.toInt(),
+          local.createAt,
+          mergedUpdateAt,
+          (resolved.payload['deletedAt'] as num?)?.toInt(),
+          lock: resolved.payload['lock'] as String?,
+          format: resolved.payload['format'] as String? ?? 'markdown',
+          assetRefs: mergedRefs);
+      await db.markNoteSyncModified(record.id);
+      await db.removeSyncState(record.key);
+      _stats.changedLocal = true;
+      developer.log(
+          'done, 笔记双端改动 diff3 自动合并成功待推送, noteId: ${record.id}, mergedLength: ${merged.length}');
+      return;
+    }
+    await db.setConflict(record.id, {
+      'remoteMeta': record.payload,
+      'remoteContent': remoteContent,
+      'localUpdateAt': local.updateAt,
+      'segments': [
+        for (final segment in merge.segments)
+          segment.isConflict
+              ? {
+                  'conflict': true,
+                  'local': segment.local,
+                  'remote': segment.remote,
+                }
+              : {'conflict': false, 'text': segment.text},
+      ],
+    });
+    await _downloadAssets(assets);
+    _stats.changedLocal = true;
+    developer.log(
+        'hit, 笔记双端改动存在冲突块进入裁决面板, noteId: ${record.id}, conflictCount: ${merge.conflictCount}');
+  }
+
+  Future<void> _applyAppLock(SegRecord record) async {
+    if (record.id != 'app') {
+      return;
+    }
+    final remote = PasswordLock.fromJson(record.payload);
+    final local = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
+    final privacy =
+        PrivacySpaceRef.parse(await db.getSetting(AppDb.privacySpaceKey));
+    final winner = legacy.newerLock(local, remote);
+    await legacy.adoptLockMarkers(winner ?? local, privacy);
+    await db.setSyncState(record.key, record.table, record.toJson());
+    _stats.changedLocal = true;
+  }
+
+  Future<void> _applyPrivacy(SegRecord record) async {
+    if (record.id != 'privacy') {
+      return;
+    }
+    final remote = PrivacySpaceRef.fromJson(record.payload);
+    final local =
+        PrivacySpaceRef.parse(await db.getSetting(AppDb.privacySpaceKey));
+    final appLock = PasswordLock.parse(await db.getSetting(AppDb.appLockKey));
+    final winner = legacy.newerPrivacy(local, remote);
+    await legacy.adoptLockMarkers(appLock, winner ?? local);
+    await db.setSyncState(record.key, record.table, record.toJson());
+    _stats.changedLocal = true;
+  }
+
+  Future<void> _applySearchScope(SegRecord record) async {
+    if (record.id != 'scope') {
+      return;
+    }
+    if (record.deleted) {
+      await db.deleteSetting(AppDb.searchScopeKey);
+      await db.deleteSetting(AppDb.searchScopeUpdateAtKey);
+      await db.setSyncState(record.key, record.table, record.toJson());
+      _stats.changedLocal = true;
+      return;
+    }
+    final localTs = int.tryParse(
+            await db.getSetting(AppDb.searchScopeUpdateAtKey) ?? '') ??
+        0;
+    if (localTs > record.updatedAt) {
+      return;
+    }
+    final ids = [
+      for (final id in (record.payload['ids'] as List? ?? const []))
+        id as String,
+    ]..sort();
+    final desired = ids.join(',');
+    final current = await db.getSetting(AppDb.searchScopeKey);
+    if (localTs == record.updatedAt && current == desired) {
+      await db.setSyncState(record.key, record.table, record.toJson());
+      return;
+    }
+    await db.setSetting(AppDb.searchScopeKey, desired);
+    await db.setSetting(AppDb.searchScopeUpdateAtKey, '${record.updatedAt}');
+    await db.setSyncState(record.key, record.table, record.toJson());
+    _stats.changedLocal = true;
+    developer.log('done, 搜索范围已随远端更新, count: ${ids.length}');
+  }
+
+  Future<void> _applySearchExclude(SegRecord record) async {
+    if (record.deleted) {
+      await db.deleteSetting(
+          '${AppDb.searchExcludeNotesPrefix}${record.id}');
+      await db.deleteSetting(
+          '${AppDb.searchExcludeUpdateAtPrefix}${record.id}');
+      await db.setSyncState(record.key, record.table, record.toJson());
+      _stats.changedLocal = true;
+      return;
+    }
+    final localTs = int.tryParse(await db.getSetting(
+            '${AppDb.searchExcludeUpdateAtPrefix}${record.id}') ??
+        '') ??
+        0;
+    final localRaw = await db
+        .getSetting('${AppDb.searchExcludeNotesPrefix}${record.id}');
+    if (localTs > record.updatedAt) {
+      return;
+    }
+    final state = await db.syncStateOf(record.key);
+    final ids = [
+      for (final id in (record.payload['ids'] as List? ?? const []))
+        id as String,
+    ];
+    final deadNotes = <String>{
+      for (final tomb in await db.listTombstones())
+        if (tomb.kind == AppDb.syncKindNote) tomb.id,
+    };
+    final pruned = ids.where((id) => !deadNotes.contains(id)).toList()..sort();
+    if (localTs == record.updatedAt &&
+        localRaw == pruned.join(',') &&
+        state != null) {
+      return;
+    }
+    if (pruned.isEmpty) {
+      await db.deleteSetting('${AppDb.searchExcludeNotesPrefix}${record.id}');
+    } else {
+      await db.setSetting(
+          '${AppDb.searchExcludeNotesPrefix}${record.id}', pruned.join(','));
+    }
+    await db.setSetting('${AppDb.searchExcludeUpdateAtPrefix}${record.id}',
+        '${record.updatedAt}');
+    await db.setSyncState(record.key, record.table, record.toJson());
+    _stats.changedLocal = true;
+  }
+
+  Future<void> _bootstrap(RemoteStore store, {required String trigger}) async {
+    final deviceId = await db.deviceId();
+    final deviceName = await legacy.deviceName();
+    final pending = await _localSnapshot(deviceId);
+    final ids = await store.listDevices();
+    final heads = <String, SegHead>{};
+    for (final id in ids) {
+      final head = await _remoteHead(store, id);
+      if (head != null) {
+        heads[id] = head;
+      }
+    }
+    if (heads.isEmpty) {
+      developer.log(
+          'skip, 远端无任何设备 head 不重建以保护本地数据, trigger: $trigger, remoteIds: ${ids.length}');
+      await _push(store: store);
+      return;
+    }
+    final gathered = <String, List<SegRecord>>{};
+    var remoteCount = 0;
+    for (final entry in heads.entries) {
+      _ensureAlive();
+      final records = await _deviceRecords(store, entry.key, entry.value);
+      gathered[entry.key] = records;
+      remoteCount += records.length;
+    }
+    if (lossProtect && remoteCount == 0) {
+      developer.log(
+          'skip, 远端 head 在但记录为空保护开启不重建保留本地, trigger: $trigger, heads: ${heads.length}, localPending: ${pending.length}');
+      return;
+    }
+    final conflicts = await db.conflictNoteIds();
+    await db.wipeForRebuild();
+    await _clearSearchSelectionSettings();
+    var rebuilt = 0;
+    final all = [for (final entry in heads.entries) ...gathered[entry.key]!];
+    await _applyRecords(all);
+    for (final entry in heads.entries) {
+      await db.setSetting(
+          '${AppDb.syncDeviceSeqPrefix}${entry.key}', '${entry.value.latestSeq}');
+      rebuilt += gathered[entry.key]!.length;
+    }
+    final conflictsNow = await db.conflictNoteIds();
+    final kept = pending
+        .where((r) =>
+            !conflicts.contains(r.id) && !conflictsNow.contains(r.id))
+        .toList();
+    await _applyRecords(kept);
+    for (final record in kept) {
+      await db.removeSyncState(record.key);
+    }
+    await _importLegacyOnce(store);
+    await _push(store: store);
+    developer.log(
+        'done, 基线重建完成, 触发: $trigger, rebuilt: $rebuilt, pendingKept: ${kept.length}, deviceName: $deviceName');
+  }
+
+  Future<void> _compactIfDue(RemoteStore store) async {
+    final last =
+        int.tryParse(await db.getSetting(AppDb.syncLastCompactAtKey) ?? '') ?? 0;
+    final now = db.clock();
+    if (now - last < AppDb.syncCompactIntervalMs) {
+      return;
+    }
+    final deviceId = await db.deviceId();
+    final head = await _remoteHead(store, deviceId);
+    if (head != null && head.latestSeq > head.baselineSeq) {
+      final cutoff = now - AppDb.syncSegRetentionDays * AppDb.msPerDay;
+      final snapshot = (await _localSnapshot(deviceId))
+          .where((r) =>
+              r.deviceId == deviceId && (!r.deleted || r.updatedAt >= cutoff))
+          .toList();
+      final seq = head.latestSeq;
+      await store.write(
+          SegLayout.baselineKey(deviceId, seq),
+          Uint8List.fromList(
+              utf8.encode(SegLayout.encodeBaseline(snapshot, now))));
+      await store.write(
+          SegLayout.headKey(deviceId),
+          Uint8List.fromList(utf8.encode(SegLayout.encodeHead(SegHead(
+              latestSeq: seq, baselineSeq: seq, compactAt: now, headVer: seq)))));
+      for (var s = head.baselineSeq + 1; s <= seq; s++) {
+        await store.remove(SegLayout.segmentKey(deviceId, s));
+      }
+      developer.log(
+          'done, 压实完成, snapshot: ${snapshot.length}, prunedSegs: ${seq - head.baselineSeq}, retentionDays: ${AppDb.syncSegRetentionDays}');
+    }
+    await db.setSetting(AppDb.syncLastCompactAtKey, '$now');
+    try {
+      await _collectBlobs(store, now);
+    } catch (err) {
+      developer.log('fail, blob 清理失败, err: $err');
+    }
+  }
+
+  Future<void> _collectBlobs(RemoteStore store, int now) async {
+    final blobs = await store.listBlobs();
+    if (blobs.isEmpty) {
+      return;
+    }
+    final cutoff = now - AppDb.syncSegRetentionDays * AppDb.msPerDay;
+    final live = <String>{};
+    final latestRef = <String, int>{};
+    for (final note in await db.listAllNotes()) {
+      for (final id in AppDb.assetKeysOf(note.content, note.assetRefs)) {
+        if (note.deletedAt == null) {
+          live.add(id);
+        }
+        if (note.updateAt > (latestRef[id] ?? 0)) {
+          latestRef[id] = note.updateAt;
+        }
+      }
+    }
+    var deleted = 0;
+    var grace = 0;
+    for (final id in blobs) {
+      if (id.endsWith('.name')) {
+        continue;
+      }
+      final metaKey = '${AppDb.syncBlobOrphanPrefix}$id';
+      if (live.contains(id)) {
+        if ((await db.getSetting(metaKey) ?? '').isNotEmpty) {
+          await db.deleteSetting(metaKey);
+        }
+        continue;
+      }
+      final ref = latestRef[id];
+      if (ref != null && ref >= cutoff) {
+        grace++;
+        continue;
+      }
+      if (ref == null) {
+        final firstSeen = int.tryParse(await db.getSetting(metaKey) ?? '');
+        if (firstSeen == null) {
+          await db.setSetting(metaKey, '$now');
+          grace++;
+          continue;
+        }
+        if (firstSeen >= cutoff) {
+          grace++;
+          continue;
+        }
+      }
+      await store.remove(SegLayout.blobKey(id));
+      await store.remove('${SegLayout.blobKey(id)}.name');
+      await db.deleteSetting(metaKey);
+      deleted++;
+    }
+    if (deleted > 0 || grace > 0) {
+      developer.log(
+          'done, blob 清理, deleted: $deleted, grace: $grace, retentionDays: ${AppDb.syncSegRetentionDays}');
+    }
   }
 
   Future<bool> refreshStaleNoteBody(String noteId) async {
     final store = _store;
     final v = vault;
-    if (store == null || v == null || !_staleBodyBusy.add(noteId)) {
+    if (store == null || v == null) {
       return false;
+    }
+    if (await db.getSetting(AppDb.syncSegMigratedKey) != '1') {
+      return legacy.refreshStaleNoteBody(noteId);
     }
     try {
       final note = await db.findNote(noteId);
@@ -1467,33 +1539,21 @@ class SyncEngine extends ChangeNotifier {
       if (scope == null || !v.hasKey(scope)) {
         return false;
       }
-      final read = await store.read(contentFileOf(noteId));
-      if (read.missing || read.object == null) {
+      final before = note.content;
+      await _pull(store);
+      final refreshed = await db.findNote(noteId);
+      if (refreshed == null || refreshed.content == before) {
         return false;
       }
-      final remote = utf8.decode(read.object!.bytes);
-      if (remote == note.content) {
+      if (await v.plainOfAsync(refreshed.content) == null) {
+        developer.log('skip, 回源后密文仍解不开, noteId: $noteId');
         return false;
       }
-      if (await v.plainOfAsync(remote) == null) {
-        developer.log(
-            'skip, 远端密文也无法用缓存密钥解开不回源, noteId: $noteId');
-        return false;
-      }
-      await db.rewriteNoteContent(noteId, remote, note.assetRefs);
-      final state = (await db.syncStateMap())[noteId];
-      if (state != null) {
-        final base = _decode(state.baseJson);
-        base['content'] = remote;
-        await db.setSyncState(noteId, AppDb.syncKindNote, base);
-      }
-      developer.log('hit, 本地密文为旧盐版本已回源刷新, noteId: $noteId');
+      developer.log('done, 本地密文为旧盐版本已回源刷新, noteId: $noteId');
       return true;
     } catch (e) {
       developer.log('fail, 回源刷新密文失败, noteId: $noteId, err: $e');
       return false;
-    } finally {
-      _staleBodyBusy.remove(noteId);
     }
   }
 
@@ -1502,12 +1562,11 @@ class SyncEngine extends ChangeNotifier {
     final attachments = _attachments();
     if (store == null ||
         attachments == null ||
-        !assetKey.startsWith(AttachmentStore.encPrefix) ||
-        !_assetRefetchBusy.add(assetKey)) {
+        !assetKey.startsWith(AttachmentStore.encPrefix)) {
       return null;
     }
     try {
-      final read = await store.read(assetFileOf(assetKey));
+      final read = await store.read(SegLayout.blobKey(assetKey));
       if (read.missing || read.object == null) {
         return null;
       }
@@ -1518,31 +1577,20 @@ class SyncEngine extends ChangeNotifier {
       }
       final name = await attachments.nameOfKey(assetKey) ?? assetKey;
       await attachments.saveRaw(assetKey, bytes, name);
-      final hash = await AttachmentStore.contentHashAsync(bytes);
-      for (final entry in (await db.syncStateMap()).entries) {
-        if (entry.value.kind != AppDb.syncKindNote) {
-          continue;
-        }
-        final json = _decode(entry.value.baseJson);
-        final assets = (json['assets'] as List?)?.cast<String>() ?? const [];
-        if (!assets.contains(assetKey)) {
-          continue;
-        }
-        final hashes =
-            ((json['assetHashes'] as Map?)?.cast<String, dynamic>() ?? {})
-              ..[assetKey] = hash;
-        json['assetHashes'] = hashes;
-        await db.setSyncState(entry.key, AppDb.syncKindNote, json);
-      }
       developer.log(
           'hit, 加密附件已回源覆盖本地旧盐密文, assetKey: $assetKey, size: ${bytes.length}');
       return bytes;
     } catch (e) {
       developer.log('fail, 回源刷新加密附件失败, assetKey: $assetKey, err: $e');
       return null;
-    } finally {
-      _assetRefetchBusy.remove(assetKey);
     }
+  }
+
+  Future<String?> _plainForMerge(String text) async {
+    if (!ContentCipher.isEncrypted(text)) {
+      return text;
+    }
+    return vault?.plainOfAsync(text);
   }
 
   Future<void> resolveConflict(String noteId, List<bool> pickLocal) async {
@@ -1560,8 +1608,7 @@ class SyncEngine extends ChangeNotifier {
         final remotePlain =
             await _plainForMerge(segment['remote'] as String? ?? '');
         if (localPlain == null || remotePlain == null) {
-          developer.log(
-              'skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
+          developer.log('skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
           return;
         }
         segments.add(Diff3Segment.conflict(localPlain, remotePlain));
@@ -1569,23 +1616,20 @@ class SyncEngine extends ChangeNotifier {
         final stablePlain =
             await _plainForMerge(segment['text'] as String? ?? '');
         if (stablePlain == null) {
-          developer.log(
-              'skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
+          developer.log('skip, 加密冲突块缺密钥拒绝裁决保留待解锁, noteId: $noteId');
           return;
         }
         segments.add(Diff3Segment.stable(stablePlain));
       }
     }
     final merged = Diff3Result(segments).mergedWith(pickLocal);
-    final remoteMeta = payload['remoteMeta'] as Map<String, dynamic>;
+    final remoteMeta =
+        (payload['remoteMeta'] as Map).cast<String, dynamic>();
     final remoteAssets = [
       for (final item in (remoteMeta['assets'] as List? ?? [])) item as String,
     ];
-    final store = _store ?? await buildStore();
-    if (store != null && remoteAssets.isNotEmpty) {
-      final manifest = SyncManifest.decode(
-          await db.getSetting(AppDb.syncManifestCacheKey) ?? '{}');
-      await _downloadAssets(store, manifest, remoteAssets);
+    if (remoteAssets.isNotEmpty) {
+      await _downloadAssets(remoteAssets);
     }
     final note = await db.getNote(noteId);
     var stored = merged;
@@ -1603,8 +1647,7 @@ class SyncEngine extends ChangeNotifier {
     }
     if (scope != null &&
         (vault == null || !await vault!.canSealScope(scope))) {
-      developer.log(
-          'skip, 缓存密钥盐与当前锁不匹配拒绝裁决, noteId: $noteId, scope: $scope');
+      developer.log('skip, 缓存密钥盐与当前锁不匹配拒绝裁决, noteId: $noteId, scope: $scope');
       return;
     }
     if (scope != null && vault != null && vault!.hasKey(scope)) {
@@ -1615,11 +1658,7 @@ class SyncEngine extends ChangeNotifier {
     }
     await db.saveNote(noteId, note.title, stored,
         coalesce: false, assetRefs: storedRefs);
-    final remoteContent = payload['remoteContent'] as String?;
-    if (remoteContent != null) {
-      await db.setSyncState(noteId, AppDb.syncKindNote,
-          {...remoteMeta, 'content': remoteContent});
-    }
+    await db.removeSyncState('${AppDb.syncKindNote}/$noteId');
     await db.removeConflict(noteId);
     conflictIds = await db.conflictNoteIds();
     _safeNotify();
@@ -1634,95 +1673,83 @@ class SyncEngine extends ChangeNotifier {
       developer.log('fail, 未配置同步远端无法重建');
       return const SyncOutcome(ran: false, error: '未配置同步远端');
     }
-    developer.log('recv, 手动触发以远端为准重建');
-    syncing = true;
+    developer.log('recv, 手动触发以远端为准重建段日志');
+    _ownSyncing = true;
     lastError = null;
     _safeNotify();
     try {
-      final read = await store.read(manifestFile);
-      if (read.missing) {
-        developer.log('fail, 远端无 manifest 拒绝重建保护本地');
-        return const SyncOutcome(ran: true, error: '远端没有同步数据');
+      final ids = await store.listDevices();
+      final heads = <String, SegHead>{};
+      for (final id in ids) {
+        final head = await _remoteHead(store, id);
+        if (head != null) {
+          heads[id] = head;
+        }
       }
-      final raw = utf8.decode(read.object!.bytes);
-      final remote = SyncManifest.decode(raw);
-      if (lossProtect && remote.isEmpty) {
-        developer.log('fail, 远端 manifest 为空保护开启拒绝重建');
+      if (heads.isEmpty) {
+        if (lossProtect) {
+          developer.log('fail, 远端无任何设备 head 保护开启拒绝重建');
+          return const SyncOutcome(
+              ran: true, error: '远端数据为空，已开启远端丢失保护，拒绝清空本地重建');
+        }
+        developer.log('done, 保护关闭远端为空按远端为准清空本地');
+        await db.wipeForRebuild();
+        final attachments = _attachments();
+        if (attachments != null) {
+          await attachments.purgeUnreferenced({});
+        }
+        await db.clearSyncStates();
+        await db.setSetting(AppDb.syncUploadCursorMsKey, '0');
+        await db.setSetting(AppDb.syncUploadCursorIdKey, '');
+        return const SyncOutcome(ran: true, changedLocal: true);
+      }
+      final gathered = <String, List<SegRecord>>{};
+      var remoteCount = 0;
+      var noteCount = 0;
+      for (final entry in heads.entries) {
+        _ensureAlive();
+        final records = await _deviceRecords(store, entry.key, entry.value);
+        gathered[entry.key] = records;
+        remoteCount += records.length;
+        noteCount += records
+            .where((r) => r.table == AppDb.syncKindNote && !r.deleted)
+            .length;
+      }
+      if (lossProtect && remoteCount == 0) {
+        developer.log('fail, 远端记录为空保护开启拒绝重建');
         return const SyncOutcome(
             ran: true, error: '远端数据为空，已开启远端丢失保护，拒绝清空本地重建');
       }
-      final bodies = <String, String>{};
-      final missingBodies = <String>[];
-      for (final entry in remote.notes.values) {
-        _ensureAlive();
-        final content = await _readContent(store, entry.id);
-        if (content == null) {
-          missingBodies.add(entry.id);
-        } else {
-          bodies[entry.id] = content;
-        }
-      }
-      if (lossProtect && missingBodies.isNotEmpty) {
-        developer.log(
-            'fail, 远端正文缺失保护开启拒绝重建, missingCount: ${missingBodies.length}, noteIds: $missingBodies');
-        return SyncOutcome(
-            ran: true,
-            error: '远端有 ${missingBodies.length} 篇笔记正文缺失，'
-                '已开启远端丢失保护，拒绝重建');
-      }
       await db.wipeForRebuild();
+      await _clearSearchSelectionSettings();
       final attachments = _attachments();
       if (attachments != null) {
         await attachments.purgeUnreferenced({});
       }
-      for (final entry in remote.notebooks.values) {
-        await db.applyRemoteNotebook(entry.id, entry.name, entry.color,
-            entry.sortKey, entry.createAt, entry.updateAt,
-            lock: entry.lock);
-        await db.setSyncState(
-            entry.id, AppDb.syncKindNotebook, entry.toJson());
+      final all = [for (final entry in heads.entries) ...gathered[entry.key]!];
+      await _applyRecords(all);
+      for (final entry in heads.entries) {
+        await db.setSetting('${AppDb.syncDeviceSeqPrefix}${entry.key}',
+            '${entry.value.latestSeq}');
       }
-      for (final entry in remote.notes.values) {
-        final content = bodies[entry.id] ?? '';
-        await _downloadAssets(store, remote, entry.assets);
-        await db.applyRemoteNote(entry.id, entry.notebookId, entry.title,
-            content, entry.sortKey, entry.createAt, entry.updateAt,
-            entry.deletedAt,
-            lock: entry.lock,
-            format: entry.format,
-            assetRefs: AppDb.encodeAssetKeys(entry.assets));
-        await db.setSyncState(entry.id, AppDb.syncKindNote,
-            {...entry.toJson(), 'content': content});
-      }
-      for (final tomb in remote.tombstones.values) {
-        await db.addTombstoneAt(tomb.id, tomb.kind, tomb.deletedAt);
-      }
-      await _adoptLockMarkers(
-          remote.appLock == null
-              ? null
-              : PasswordLock.fromJson(remote.appLock!),
-          remote.privacy == null
-              ? null
-              : PrivacySpaceRef.fromJson(remote.privacy!));
-      await _rebuildSearchSelection(remote);
-      await db.setSetting(AppDb.syncManifestCacheKey, raw);
-      await db.setSetting(AppDb.syncManifestEtagKey, read.object!.etag ?? '');
+      await db.setSetting(AppDb.syncUploadCursorMsKey, '0');
+      await db.setSetting(AppDb.syncUploadCursorIdKey, '');
+      await db.setSetting(AppDb.syncSegMigratedKey, '1');
+      await db.setSetting(AppDb.syncLegacyImportedKey, '1');
       lastSyncAt = db.clock();
       await db.setSetting(AppDb.syncLastAtKey, '$lastSyncAt');
-      developer.log(
-          'done, 以远端为准重建完成, notebooks: ${remote.notebooks.length}, notes: ${remote.notes.length}, assets: ${remote.assets.length}');
+      developer.log('done, 以远端为准重建段日志完成, notes: $noteCount');
       return SyncOutcome(
-        ran: true,
-        changedLocal: true,
-        downloadedNotes: remote.notes.length,
-      );
+          ran: true, changedLocal: true, downloadedNotes: noteCount);
+    } on SyncAbort {
+      return const SyncOutcome(ran: false);
     } catch (err) {
       lastError = '$err';
       developer.log('fail, 以远端为准重建失败, err: $err');
       AppLog.write('fail, 以远端为准重建失败, err: $err');
       return SyncOutcome(ran: true, error: '$err');
     } finally {
-      syncing = false;
+      _ownSyncing = false;
       if (!_disposed) {
         conflictIds = await db.conflictNoteIds();
       }
@@ -1730,16 +1757,39 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
+  Future<bool> remoteHasData() async {
+    final store = _store ?? await buildStore();
+    if (store == null) {
+      return false;
+    }
+    if (await db.getSetting(AppDb.syncSegMigratedKey) != '1') {
+      final read = await store.read(manifestFile);
+      return !read.missing;
+    }
+    for (final id in await store.listDevices()) {
+      if (await _remoteHead(store, id) != null) {
+        return true;
+      }
+    }
+    final read = await store.read(manifestFile);
+    return !read.missing;
+  }
+
   @override
   void dispose() {
     _disposed = true;
-    _pollTimer?.cancel();
+    legacy.onOutcome = null;
+    legacy.onChanged = null;
+    legacy.dispose();
     super.dispose();
   }
 }
 
-class _SyncAborted implements Exception {
-  const _SyncAborted();
+class _PushItem {
+  _PushItem(this.record, this.modifiedAt);
+
+  final SegRecord record;
+  final int modifiedAt;
 }
 
 class _CycleStats {
@@ -1748,19 +1798,4 @@ class _CycleStats {
   int downloadedNotes = 0;
   int uploadedAssets = 0;
   int downloadedAssets = 0;
-}
-
-class _SearchSelectionMerge {
-  _SearchSelectionMerge(this.scope, this.scopeUpdateAt, this.selections);
-
-  final Set<String>? scope;
-  final int scopeUpdateAt;
-  final Map<String, RemoteSearchSelection> selections;
-}
-
-class _PushResult {
-  _PushResult({required this.raw, required this.etag});
-
-  final String raw;
-  final String? etag;
 }
