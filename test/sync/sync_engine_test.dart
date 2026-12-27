@@ -615,4 +615,28 @@ void main() {
     expect((await b.engine.requestSync('pull')).ok, isTrue);
     expect((await b.db.getNote(ids.first)).content, 'second');
   });
+
+  test('远端删除笔记本时本地回收站笔记一并清理不再外键崩溃', () async {
+    final a = await newDevice('device-A');
+    final b = await newDevice('device-B');
+    final notebook = await a.db.createNotebook('blog');
+    now += 1000;
+    final note = await a.db.createNote(notebook.id, title: 'post', content: 'x');
+    await a.engine.requestSync('seed');
+    await b.engine.requestSync('pull-B');
+
+    now += 1000;
+    await b.db.softDeleteNote(note.id);
+
+    now += 1000;
+    await a.db.hardDeleteNote(note.id);
+    await a.db.deleteNotebook(notebook.id);
+    expect((await a.engine.requestSync('push-notebook-delete')).ok, isTrue);
+
+    final outcome = await b.engine.requestSync('pull-notebook-delete');
+    expect(outcome.ok, isTrue);
+    expect(outcome.error, isNull);
+    expect(await b.db.findNotebook(notebook.id), isNull);
+    expect(await b.db.findNote(note.id), isNull);
+  });
 }

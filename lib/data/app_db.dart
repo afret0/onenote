@@ -871,10 +871,30 @@ class AppDb extends _$AppDb {
   }
 
   Future<void> applyRemoteHardDeleteNotebook(String id) async {
-    await (delete(notebooks)..where((t) => t.id.equals(id))).go();
+    var cascaded = 0;
+    await transaction(() async {
+      final rows = await (selectOnly(notes)
+            ..addColumns([notes.id])
+            ..where(notes.notebookId.equals(id)))
+          .get();
+      for (final row in rows) {
+        final noteId = row.read(notes.id)!;
+        await (delete(noteVersions)..where((t) => t.noteId.equals(noteId)))
+            .go();
+        await (delete(syncConflicts)..where((t) => t.noteId.equals(noteId)))
+            .go();
+        await removeSyncState('$syncKindNote/$noteId');
+      }
+      cascaded = rows.length;
+      if (cascaded > 0) {
+        await (delete(notes)..where((t) => t.notebookId.equals(id))).go();
+      }
+      await (delete(notebooks)..where((t) => t.id.equals(id))).go();
+    });
     await clearLastOpenNote(id);
     await removeSyncState(id);
-    developer.log('done, 远端删除笔记本已应用本地, notebookId: $id');
+    developer.log(
+        'done, 远端删除笔记本已应用本地, notebookId: $id, cascadedNotes: $cascaded');
   }
 
   Future<void> wipeForRebuild() async {
