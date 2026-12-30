@@ -147,14 +147,16 @@ void main() {
     expect(toggled, [0]);
   });
 
-  testWidgets('pre block keeps horizontal scroll layout with gutter',
+  testWidgets('pre block soft-wraps long lines with gutter',
       (WidgetTester tester) async {
     final code = 'x' * 200;
     await tester.pumpWidget(wrap('```\n$code\n```'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    final scrollables = find.byType(SingleChildScrollView);
-    expect(scrollables, findsOneWidget);
+    expect(find.byType(SingleChildScrollView), findsNothing);
+    final sz = tester.getSize(paragraphText.first);
+    expect(sz.width, lessThanOrEqualTo(400));
+    expect(sz.height, greaterThan(40));
   });
 
   testWidgets('table keeps fixed column layout with gutter',

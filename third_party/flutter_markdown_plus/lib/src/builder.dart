@@ -515,24 +515,16 @@ class MarkdownBuilder implements md.NodeVisitor {
     if (_blocks.isNotEmpty && builders.containsKey(_blocks.last.tag)) {
       child = builders[_blocks.last.tag!]!.visitText(text, styleSheet.styles[_blocks.last.tag!]);
     } else if (_blocks.last.tag == 'pre') {
-      child = _ScrollControllerBuilder(
-          builder: (BuildContext context, ScrollController preScrollController, Widget? child) {
-            return Scrollbar(
-              controller: preScrollController,
-              child: SingleChildScrollView(
-                controller: preScrollController,
-                scrollDirection: Axis.horizontal,
-                padding: styleSheet.codeblockPadding,
-                child: child,
-              ),
-            );
-          },
-          child: () {
-            final Widget rt = _buildRichText(
-                delegate.formatText(styleSheet, text.text),
-                highlight: true);
-            return _finalizeWidget(rt);
-          }());
+      final EdgeInsets basePadding =
+          styleSheet.codeblockPadding ?? EdgeInsets.zero;
+      final Widget rt = _finalizeWidget(_buildRichText(
+          delegate.formatText(styleSheet, text.text),
+          highlight: true));
+      child = Padding(
+        padding: basePadding.copyWith(
+            right: math.max(basePadding.right, _kCodeCopyReservedWidth)),
+        child: rt,
+      );
     } else {
       child = _buildRichText(
         _linkHandlers.isNotEmpty
@@ -664,10 +656,31 @@ class MarkdownBuilder implements md.NodeVisitor {
           ),
         );
       } else if (tag == 'pre') {
-        child = Container(
-          clipBehavior: Clip.hardEdge,
-          decoration: styleSheet.codeblockDecoration,
-          child: child,
+        final BoxDecoration? decoration =
+            styleSheet.codeblockDecoration is BoxDecoration
+                ? styleSheet.codeblockDecoration as BoxDecoration
+                : null;
+        String code = element.textContent;
+        if (code.endsWith('\n')) {
+          code = code.substring(0, code.length - 1);
+        }
+        child = Stack(
+          children: <Widget>[
+            Container(
+              clipBehavior: Clip.hardEdge,
+              decoration: styleSheet.codeblockDecoration,
+              child: child,
+            ),
+            Positioned(
+              top: 6,
+              right: 6,
+              child: _CodeCopyButton(
+                text: code,
+                backgroundColor: decoration?.color,
+                foregroundColor: styleSheet.code?.color,
+              ),
+            ),
+          ],
         );
       } else if (tag == 'hr') {
         if (!builders.containsKey(tag)) {
@@ -698,7 +711,7 @@ class MarkdownBuilder implements md.NodeVisitor {
       if (gutter > 0 && _blocks.length == 1 && !centerWide) {
         child = _GutterBox(
           inset: gutter,
-          clampHits: !_isListTag(tag) && tag != 'pre' && tag != 'table',
+          clampHits: !_isListTag(tag) && tag != 'table',
           child: child,
         );
       }
@@ -1510,6 +1523,62 @@ class MarkdownBuilder implements md.NodeVisitor {
       textAlign: textAlign ?? TextAlign.start,
       strutStyle: strutStyle,
       key: key,
+    );
+  }
+}
+
+const double _kCodeCopyButtonSize = 28;
+const double _kCodeCopyReservedWidth = 42;
+
+class _CodeCopyButton extends StatelessWidget {
+  const _CodeCopyButton({
+    required this.text,
+    this.backgroundColor,
+    this.foregroundColor,
+  });
+
+  final String text;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+
+  Future<void> _copy(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!context.mounted) {
+      return;
+    }
+    final ScaffoldMessengerState? messenger =
+        ScaffoldMessenger.maybeOf(context);
+    messenger?.removeCurrentSnackBar();
+    messenger?.showSnackBar(const SnackBar(content: Text('代码已复制')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Color foreground =
+        foregroundColor ?? Theme.of(context).colorScheme.onSurface;
+    return Semantics(
+      button: true,
+      label: '复制代码',
+      child: SizedBox(
+        width: _kCodeCopyButtonSize,
+        height: _kCodeCopyButtonSize,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          onPressed: () => _copy(context),
+          icon: Icon(Icons.copy_outlined, color: foreground),
+          style: ButtonStyle(
+            backgroundColor: WidgetStatePropertyAll(backgroundColor),
+            mouseCursor:
+                const WidgetStatePropertyAll(SystemMouseCursors.click),
+            overlayColor:
+                WidgetStatePropertyAll(foreground.withValues(alpha: 0.08)),
+            shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+          ),
+        ),
+      ),
     );
   }
 }
