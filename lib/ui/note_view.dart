@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:ui' show BoxWidthStyle;
 import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -1273,6 +1274,7 @@ class NoteViewState extends State<NoteView> {
                 child: TextField(
                   controller: _findController,
                   focusNode: _findFocus,
+                  selectionWidthStyle: BoxWidthStyle.tight,
                   onChanged: (_) {
                     setState(() => _refreshFindMatches(null));
                     _selectFindMatch();
@@ -1311,6 +1313,7 @@ class NoteViewState extends State<NoteView> {
                 Expanded(
                   child: TextField(
                     controller: _replaceController,
+                    selectionWidthStyle: BoxWidthStyle.tight,
                     decoration: InputDecoration(
                       hintText: '替换为',
                       isDense: true,
@@ -1735,6 +1738,7 @@ class NoteViewState extends State<NoteView> {
         child: TextField(
         key: _editorFieldKey,
         mouseCursor: _editorLinkHover ? SystemMouseCursors.click : null,
+        selectionWidthStyle: BoxWidthStyle.tight,
         controller: _contentController,
         focusNode: _contentFocus,
         scrollController: _editScroll,
@@ -1937,6 +1941,7 @@ class NoteViewState extends State<NoteView> {
                         child: TextField(
                         controller: _titleController,
                         focusNode: _titleFocus,
+                        selectionWidthStyle: BoxWidthStyle.tight,
                         onChanged: (_) => _changed(),
                         onSubmitted: (_) => _commitTitleEdit(),
                         style: _titleStyle(context),
@@ -2341,6 +2346,7 @@ class NoteViewState extends State<NoteView> {
               child: TextField(
                 controller: _noteSearchController,
                 focusNode: _noteSearchFocus,
+                selectionWidthStyle: BoxWidthStyle.tight,
                 style: Theme.of(context).textTheme.bodyMedium,
                 decoration: InputDecoration(
                   isDense: true,
