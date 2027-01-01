@@ -211,4 +211,24 @@ void main() {
     expect(remoteParts.map((p) => p.text).join(), '整段只在远端');
     expect(remoteParts.every((p) => p.bg == t.searchMark), isTrue);
   });
+
+  testWidgets('窄屏底部按钮两行排布不溢出，确认合并整行且可合并', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final s = await _seed(tester, segments: [
+      {'conflict': true, 'local': 'alpha\nshared', 'remote': 'beta\nshared'},
+    ], remoteContent: 'beta\nshared');
+    await _pumpHost(tester, s);
+    expect(tester.takeException(), isNull);
+    final footer = tester.getSize(find.descendant(
+        of: find.byType(ConflictPanel), matching: find.byType(LayoutBuilder)));
+    final confirm = tester.getRect(find.widgetWithText(FilledButton, '确认合并'));
+    final later = tester.getRect(find.widgetWithText(TextButton, '稍后裁决'));
+    expect(confirm.right, lessThanOrEqualTo(390 - spaceLg));
+    expect(confirm.width, footer.width);
+    expect(confirm.top, greaterThanOrEqualTo(later.bottom));
+    await _confirm(tester);
+    expect(find.text('冲突已合并保存'), findsOneWidget);
+  });
 }

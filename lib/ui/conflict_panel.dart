@@ -229,32 +229,54 @@ class _ConflictPanelState extends State<ConflictPanel> {
                 border: Border(top: BorderSide(color: t.hairline)),
               ),
               padding: const EdgeInsets.all(spaceMd),
-              child: Row(
-                children: [
-                  TextButton(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final pickAllLocal = TextButton(
                     onPressed:
                         _resolving ? null : () => _pickAll(true),
                     child: const Text('全部用本机'),
-                  ),
-                  TextButton(
+                  );
+                  final pickAllRemote = TextButton(
                     onPressed:
                         _resolving ? null : () => _pickAll(false),
                     child: const Text('全部用远端'),
-                  ),
-                  const Spacer(),
-                  TextButton(
+                  );
+                  final later = TextButton(
                     onPressed: _resolving
                         ? null
                         : () => Navigator.of(context).pop(),
                     child: const Text('稍后裁决'),
-                  ),
-                  const SizedBox(width: spaceSm),
-                  FilledButton(
+                  );
+                  final confirm = FilledButton(
                     onPressed:
                         _resolving || _blockedByEncryption ? null : _resolve,
                     child: Text(_resolving ? '合并中…' : '确认合并'),
-                  ),
-                ],
+                  );
+                  if (constraints.maxWidth >= 420 * t.fontScale) {
+                    return Row(
+                      children: [
+                        pickAllLocal,
+                        pickAllRemote,
+                        const Spacer(),
+                        later,
+                        const SizedBox(width: spaceSm),
+                        confirm,
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: spaceSm,
+                        runSpacing: spaceXs,
+                        children: [pickAllLocal, pickAllRemote, later],
+                      ),
+                      const SizedBox(height: spaceSm),
+                      confirm,
+                    ],
+                  );
+                },
               ),
             ),
           ],
