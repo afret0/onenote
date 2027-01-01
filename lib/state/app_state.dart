@@ -1445,23 +1445,10 @@ class AppState extends ChangeNotifier {
     _pushAfterWrite('hardDeleteNote');
   }
 
-  static const Duration editSyncBudget = Duration(seconds: 3);
-
-  Future<SyncOutcome> syncNow(String reason, {Duration? budget}) async {
-    final future = sync.requestSync(reason, force: reason == 'manual');
-    if (budget == null) {
-      final outcome = await future;
-      await _applyOutcome(outcome);
-      return outcome;
-    }
-    unawaited(future.then(_applyOutcome));
-    try {
-      return await future.timeout(budget);
-    } on TimeoutException {
-      developer.log(
-          'skip, 同步超出等待预算先行放行, reason: $reason, budgetMs: ${budget.inMilliseconds}');
-      return const SyncOutcome(ran: false);
-    }
+  Future<SyncOutcome> syncNow(String reason) async {
+    final outcome = await sync.requestSync(reason, force: reason == 'manual');
+    await _applyOutcome(outcome);
+    return outcome;
   }
 
   Future<SyncOutcome> rebuildFromRemote() async {

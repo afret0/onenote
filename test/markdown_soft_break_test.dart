@@ -40,6 +40,23 @@ void main() {
     expect(_paragraphTexts(tester), ['甲', '乙']);
   });
 
+  testWidgets('blank line adds one extra line of gap, not stacked',
+      (WidgetTester tester) async {
+    await _pump(tester, '甲\n乙');
+    double gap() {
+      final first = tester.getRect(find.text('甲'));
+      final second = tester.getRect(find.text('乙'));
+      return second.top - first.bottom;
+    }
+
+    final singleGap = gap();
+    await _pump(tester, '甲\n\n乙');
+    final blankGap = gap();
+    expect(blankGap - singleGap, greaterThan(20));
+    await _pump(tester, '甲\n\n\n\n乙');
+    expect(gap(), blankGap);
+  });
+
   testWidgets('code fence keeps lines inside one block',
       (WidgetTester tester) async {
     await _pump(tester, '```\nx\ny\n```');

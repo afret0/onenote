@@ -187,7 +187,7 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     _rebuildToc();
     _rebuildMatches();
     _scheduleFirstMatch();
-    unawaited(_syncOnOpen());
+    _syncOnOpen();
   }
 
   Future<void> _unlockContent() async {
@@ -265,21 +265,18 @@ class RichTextNoteViewState extends State<RichTextNoteView> {
     position.addListener(_onScroll);
   }
 
-  Future<void> _syncOnOpen() async {
-    final outcome =
-        await state.syncNow('edit', budget: AppState.editSyncBudget);
-    if (!mounted) {
-      return;
-    }
-    if (outcome.error != null) {
-      developer.log('skip, 富文本打开前同步失败放行离线编辑, noteId: ${widget.noteId}, err: ${outcome.error}');
-    }
-    if (state.sync.conflictIds.contains(widget.noteId)) {
-      await showConflictPanel(context, state: state, noteId: widget.noteId);
-    }
-    if (mounted) {
-      _reloadIfIdle();
-    }
+  void _syncOnOpen() {
+    unawaited(state.syncNow('edit').then((_) async {
+      if (!mounted) {
+        return;
+      }
+      if (state.sync.conflictIds.contains(widget.noteId)) {
+        await showConflictPanel(context, state: state, noteId: widget.noteId);
+      }
+      if (mounted) {
+        _reloadIfIdle();
+      }
+    }));
   }
 
   void _onTransaction(EditorTransactionValue value) {

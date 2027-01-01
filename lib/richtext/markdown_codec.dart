@@ -36,12 +36,18 @@ Document richtextDecode(String markdown) {
 
 List<Node> _splitSoftBreakParagraphs(List<Node> nodes) {
   final result = <Node>[];
+  var prevWasParagraph = false;
   for (final node in nodes) {
     final current = node.children.isEmpty
         ? node.copyWith()
         : node.copyWith(
             children: _splitSoftBreakParagraphs(node.children.toList()));
+    final isParagraph = node.type == ParagraphBlockKeys.type;
+    if (isParagraph && prevWasParagraph) {
+      result.add(paragraphNode());
+    }
     result.addAll(_splitParagraphOnSoftBreaks(current));
+    prevWasParagraph = isParagraph;
   }
   return result;
 }

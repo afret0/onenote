@@ -13,6 +13,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '_functions_io.dart' if (dart.library.js_interop) '_functions_web.dart';
 import 'highlight.dart';
+import 'soft_break_paragraphs.dart';
 import 'style_sheet.dart';
 import 'toc.dart';
 import 'widget.dart';
@@ -744,6 +745,14 @@ class MarkdownBuilder implements md.NodeVisitor {
         }
       }
 
+      if (tag == 'p' &&
+          element.attributes.containsKey(blankGapBeforeAttribute) &&
+          _blocks.last.children.isNotEmpty) {
+        final TextStyle? pStyle = styleSheet.p;
+        final double gap =
+            (pStyle?.fontSize ?? 16) * (pStyle?.height ?? 1);
+        _blocks.last.children.add(SizedBox(height: gap));
+      }
       _addBlockChild(child);
     } else {
       final _InlineElement current = _inlines.removeLast();

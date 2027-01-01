@@ -129,7 +129,7 @@ void main() {
     await db.close();
   });
 
-  testWidgets('进编辑前同步挂死时最多等 3 秒预算先行进入编辑',
+  testWidgets('进编辑不等同步立即进入，挂死同步在后台收敛',
       (WidgetTester tester) async {
     NativeTransport.debugOverride = NativeTransport.testing()
       ..invokeHandler = (call) async {
@@ -179,11 +179,6 @@ void main() {
     expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.edit_outlined));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byIcon(Icons.check), findsNothing);
-
-    await tester.pump(AppState.editSyncBudget);
     await tester.pump();
     await tester.pump();
     expect(find.byIcon(Icons.check), findsOneWidget);

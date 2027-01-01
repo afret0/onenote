@@ -87,8 +87,23 @@ void main() {
 
   test('段落之间不被合并', () {
     final document = richtextDecode('第一段\n\n第二段');
-    expect(document.root.children.length, 2);
+    expect(document.root.children.length, 3);
     expect(richtextNormalize('第一段\n\n第二段'), contains('第一段\n\n第二段'));
+  });
+
+  test('空行解码为空段落占位，单换行不插，编码保持原空行', () {
+    final blank = richtextDecode('甲\n\n乙\n\n\n丙');
+    final texts = blank.root.children
+        .map((n) => n.delta?.toPlainText() ?? '')
+        .toList();
+    expect(texts, ['甲', '', '乙', '', '丙']);
+    expect(richtextEncode(blank), '甲\n\n乙\n\n丙\n');
+    final single = richtextDecode('甲\n乙');
+    expect(
+        single.root.children
+            .map((n) => n.delta?.toPlainText() ?? '')
+            .toList(),
+        ['甲', '乙']);
   });
 
   test('单个换行解码为独立段落', () {

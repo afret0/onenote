@@ -502,15 +502,6 @@ class NoteViewState extends State<NoteView> {
         return;
       }
     }
-    final outcome =
-        await state.syncNow('edit', budget: AppState.editSyncBudget);
-    if (outcome.error != null) {
-      developer.log(
-          'skip, 编辑前同步失败放行离线编辑, noteId: ${widget.noteId}, err: ${outcome.error}');
-    }
-    if (!mounted) {
-      return;
-    }
     if (state.sync.conflictIds.contains(widget.noteId)) {
       developer.log(
           'hit, 笔记存在未裁决冲突先打开裁决面板, noteId: ${widget.noteId}');
@@ -519,6 +510,7 @@ class NoteViewState extends State<NoteView> {
         return;
       }
     }
+    unawaited(state.syncNow('edit'));
     await _load();
     if (!mounted) {
       return;
@@ -562,15 +554,6 @@ class NoteViewState extends State<NoteView> {
     if (_editing || _titleEditing || _note == null) {
       return;
     }
-    final outcome =
-        await state.syncNow('edit', budget: AppState.editSyncBudget);
-    if (outcome.error != null) {
-      developer.log(
-          'skip, 标题编辑前同步失败放行离线编辑, noteId: ${widget.noteId}, err: ${outcome.error}');
-    }
-    if (!mounted) {
-      return;
-    }
     if (state.sync.conflictIds.contains(widget.noteId)) {
       developer.log(
           'hit, 笔记存在未裁决冲突先打开裁决面板, noteId: ${widget.noteId}');
@@ -579,6 +562,7 @@ class NoteViewState extends State<NoteView> {
         return;
       }
     }
+    unawaited(state.syncNow('edit'));
     await _load(jumpToFirstMatch: false);
     if (!mounted || _editing || _titleEditing || _note == null) {
       return;

@@ -4,8 +4,26 @@ const _inlineTags = {
   'a', 'em', 'strong', 'del', 'code', 'u', 'img', 'br', 'input', 'formula',
 };
 
+const blankGapBeforeAttribute = 'blankGapBefore';
+
 List<md.Node> splitSoftBreakParagraphs(List<md.Node> nodes) {
-  return nodes.map(_transformNode).expand((n) => n).toList();
+  final result = <md.Node>[];
+  var prevWasParagraph = false;
+  for (final node in nodes) {
+    final isParagraph = node is md.Element && node.tag == 'p';
+    final transformed = _transformNode(node);
+    if (isParagraph && prevWasParagraph) {
+      for (final piece in transformed) {
+        if (piece is md.Element) {
+          piece.attributes[blankGapBeforeAttribute] = '1';
+          break;
+        }
+      }
+    }
+    result.addAll(transformed);
+    prevWasParagraph = isParagraph;
+  }
+  return result;
 }
 
 List<md.Node> _transformNode(md.Node node) {
