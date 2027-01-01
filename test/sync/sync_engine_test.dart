@@ -539,6 +539,76 @@ void main() {
     }
   });
 
+  test('基线重建时更旧设备记录不得覆盖更新版笔记', () async {
+    final a = await newDevice('device-A');
+    await a.db.setSetting(AppDb.syncDeviceIdKey, '10-author');
+    final b = await newDevice('device-B');
+    await b.db.setSetting(AppDb.syncDeviceIdKey, '20-stale');
+    final c = await newDevice('device-C');
+    await c.db.setSetting(AppDb.syncDeviceIdKey, '30-victim');
+
+    final notebook = await a.db.createNotebook('work');
+    now += 1000;
+    final note =
+        await a.db.createNote(notebook.id, title: 'rustdesk', content: 'v1');
+    expect((await a.engine.requestSync('seed')).ok, isTrue);
+    expect((await b.engine.requestSync('b-pull-v1')).ok, isTrue);
+    expect((await c.engine.requestSync('c-pull-v1')).ok, isTrue);
+    expect((await b.db.findNote(note.id))!.content, 'v1');
+    expect((await c.db.findNote(note.id))!.content, 'v1');
+
+    now += 1000;
+    await a.db.saveNote(note.id, 'rustdesk', 'v2-newer');
+    expect((await a.engine.requestSync('a-push-v2')).ok, isTrue);
+
+    final deviceA = await a.db.deviceId();
+    final deviceB = await b.db.deviceId();
+    final staleNote = SegRecord(
+      table: AppDb.syncKindNote,
+      id: note.id,
+      deleted: false,
+      updatedAt: (await b.db.findNote(note.id))!.updateAt,
+      deviceId: deviceB,
+      payload: {
+        'id': note.id,
+        'notebookId': notebook.id,
+        'title': 'rustdesk',
+        'content': 'v1',
+        'createAt': note.createAt,
+        'updateAt': (await b.db.findNote(note.id))!.updateAt,
+        'deviceId': deviceB,
+      },
+    );
+    final staleNotebook = SegRecord(
+      table: AppDb.syncKindNotebook,
+      id: notebook.id,
+      deleted: false,
+      updatedAt: notebook.updateAt,
+      deviceId: deviceB,
+      payload: {
+        'id': notebook.id,
+        'name': notebook.name,
+        'color': notebook.color,
+        'createAt': notebook.createAt,
+        'updateAt': notebook.updateAt,
+        'deviceId': deviceB,
+      },
+    );
+    await remote.write(
+        SegLayout.baselineKey(deviceB, 1),
+        utf8.encode(
+            SegLayout.encodeBaseline([staleNotebook, staleNote], now)));
+    await remote.write(
+        SegLayout.headKey(deviceB),
+        utf8.encode(SegLayout.encodeHead(const SegHead(
+            latestSeq: 1, baselineSeq: 1, compactAt: 0, headVer: 1))));
+
+    await c.db.setSetting('${AppDb.syncDeviceSeqPrefix}$deviceA', '1');
+    final outcome = await c.engine.requestSync('c-bootstrap');
+    expect(outcome.ok, isTrue, reason: outcome.error);
+    expect((await c.db.findNote(note.id))!.content, 'v2-newer');
+  });
+
   test('大数据量稳态同步只读设备列表与 head, 成本与总量无关', () async {
     final a = await newDevice('device-A');
     final notebook = await a.db.createNotebook('work');

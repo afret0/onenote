@@ -1114,7 +1114,7 @@ class SyncEngine extends ChangeNotifier {
       return;
     }
     final localRecord = await legacy.noteRecord(
-        local, await db.deviceId(), await legacy.deviceName());
+        local, '', await legacy.deviceName());
     final localContent = localRecord.payload['content'] as String? ?? '';
     final baseContent = base?.payload['content'] as String?;
     if (localContent == remoteContent &&
@@ -1132,6 +1132,12 @@ class SyncEngine extends ChangeNotifier {
       return;
     }
     if (!localChanged) {
+      if (!record.winsOver(localRecord)) {
+        await db.setSyncState(record.key, record.table, record.toJson());
+        developer.log(
+            'skip, 远端笔记记录更旧不覆盖本地, noteId: ${record.id}, remoteUpdateAt: ${record.updatedAt}, localUpdateAt: ${localRecord.updatedAt}');
+        return;
+      }
       await _downloadAssets(assets);
       await db.applyRemoteNote(
           record.id,
