@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'update_checker.dart';
 import 'update_installer.dart';
 
-const updateMirrorBase = 'https://webdav.kekeyuyin.com/updates/onenote';
+const updateMirrorBase = 'https://webdav.afreto.top/updates/onenote';
 const updateRepoDownloadBase =
     'https://github.com/afret0/onenote/releases/download';
 
