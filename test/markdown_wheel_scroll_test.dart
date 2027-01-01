@@ -52,9 +52,17 @@ void main() {
     controller.jumpTo(300);
     await tester.pump();
     final pointer = TestPointer(1, PointerDeviceKind.mouse);
-    final target = tester.getCenter(
-        find.text('正文第 15 段，一些比较长的中文文字内容。', findRichText: true));
-    tester.binding.handlePointerEvent(pointer.hover(target));
+    Offset? target;
+    for (var i = 0; i < 80; i++) {
+      final center = tester.getCenter(
+          find.text('正文第 $i 段，一些比较长的中文文字内容。', findRichText: true));
+      if (center.dy > 40 && center.dy < 560) {
+        target = center;
+        break;
+      }
+    }
+    expect(target, isNotNull, reason: 'jumpTo(300) 后应有段落位于视口内');
+    tester.binding.handlePointerEvent(pointer.hover(target!));
     await tester.pump();
     tester.binding.handlePointerEvent(pointer.scroll(const Offset(0, -120)));
     await tester.pump();
