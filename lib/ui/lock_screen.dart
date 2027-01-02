@@ -26,8 +26,6 @@ class LockGate extends StatefulWidget {
   final void Function(AppDb db, String? spaceId) onUnlocked;
   final bool forcePassword;
 
-  static const markerSyncBudget = Duration(seconds: 3);
-
   @override
   State<LockGate> createState() => _LockGateState();
 }
@@ -77,35 +75,7 @@ class _LockGateState extends State<LockGate> {
       unawaited(_reconcileMarkers());
       return;
     }
-    final protocol = await widget.globalDb.getSetting(AppDb.syncProtocolKey);
-    if (!mounted) {
-      return;
-    }
-    if (protocol == null || protocol == AppDb.syncProtocolOff) {
-      developer.log('hit, 未设置 App 密码且未配置同步直接进入');
-      setState(() {
-        _preparing = false;
-        _entered = true;
-      });
-      widget.onUnlocked(widget.globalDb, null);
-      return;
-    }
-    developer.log('hit, 本地无 App 密码先等远端锁标记, protocol: $protocol');
-    await _syncMarkers();
-    if (!mounted) {
-      return;
-    }
-    final refreshed =
-        PasswordLock.parse(await widget.globalDb.getSetting(AppDb.appLockKey));
-    if (!mounted) {
-      return;
-    }
-    if (refreshed != null && refreshed.active) {
-      developer.log('hit, 远端下发了 App 密码展示锁屏');
-      await _readyLocal();
-      return;
-    }
-    developer.log('hit, 远端确认无 App 密码直接进入');
+    developer.log('hit, 本地无 App 密码直接进入, 远端密码由启动同步采纳后回锁');
     setState(() {
       _preparing = false;
       _entered = true;
@@ -115,20 +85,12 @@ class _LockGateState extends State<LockGate> {
 
   Future<void> _syncMarkers() async {
     final engine = SyncEngine(widget.globalDb);
-    final markers = engine.syncLockMarkers();
-    unawaited(markers.then((_) {
-      engine.dispose();
-    }).catchError((Object err) {
-      developer.log('fail, 锁标记后台拉取异常, err: $err');
-      engine.dispose();
-    }));
     try {
-      await markers.timeout(LockGate.markerSyncBudget);
-    } on TimeoutException {
-      developer.log(
-          'skip, 云端锁标记超预算走本地, budgetMs: ${LockGate.markerSyncBudget.inMilliseconds}');
+      await engine.syncLockMarkers();
     } catch (err) {
-      developer.log('skip, 拉取远端锁标记失败回退本地, err: $err');
+      developer.log('skip, 后台对齐远端锁标记失败保持本地, err: $err');
+    } finally {
+      engine.dispose();
     }
   }
 

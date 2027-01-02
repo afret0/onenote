@@ -957,7 +957,7 @@ void main() {
     expect(store.readLog, contains(SyncEngine.manifestFile));
   });
 
-  testWidgets('本地无锁且配置同步时先占位, 远端下发密码后展示锁屏',
+  testWidgets('本地无锁且配置同步时不等远端直接进入, 慢远端不阻塞',
       (WidgetTester tester) async {
     final db = track(AppDb(NativeDatabase.memory()));
     final store = GatedStore()..gate = Completer<void>();
@@ -974,26 +974,9 @@ void main() {
     ));
     await tester.pump();
     await tester.pump();
-    expect(find.text('正在打开…'), findsOneWidget);
-    expect(entered, isNull);
-
-    await tester.runAsync(() async {
-      store.gate!.complete();
-      final deadline = DateTime.now().add(const Duration(seconds: 10));
-      while (find.text('onenote 已锁定').evaluate().isEmpty &&
-          DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-      }
-    });
-    expect(find.text('onenote 已锁定'), findsOneWidget);
-    expect(entered, isNull);
-
-    await tester.enterText(find.byType(TextField), 'remote-pass');
-    await tester.tap(find.text('解锁'));
-    await tester.pump();
-    await tester.pump();
     expect(entered, same(db));
+    expect(find.text('正在打开…'), findsNothing);
+    expect(find.text('onenote 已锁定'), findsNothing);
   });
 
   testWidgets('远端清除 App 密码后锁屏自动进入', (WidgetTester tester) async {
@@ -1049,71 +1032,4 @@ void main() {
     expect(find.text('生物识别解锁'), findsNothing);
   });
 
-  testWidgets('本地无锁云端标记挂起 3 秒封顶走本地直接进入',
-      (WidgetTester tester) async {
-    final db = track(AppDb(NativeDatabase.memory()));
-    final store = GatedStore()..gate = Completer<void>();
-    await tester.runAsync(() async {
-      await db.setSetting(AppDb.syncProtocolKey, 'webdav');
-      SyncEngine.storeOverrideForTest = store;
-    });
-    AppDb? entered;
-    await tester.pumpWidget(MaterialApp(
-      theme: buildInkTheme(Brightness.dark),
-      home: LockGate(globalDb: db, onUnlocked: (d, s) => entered = d),
-    ));
-    await tester.pump();
-    await tester.pump();
-    expect(find.text('正在打开…'), findsOneWidget);
-    expect(entered, isNull);
-
-    await tester.pump(LockGate.markerSyncBudget);
-    await tester.runAsync(() async {
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (entered == null && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-      }
-    });
-    expect(entered, same(db));
-
-    await tester.runAsync(() async {
-      store.gate!.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      await tester.pump();
-    });
-    expect(store.readLog, contains(SyncEngine.manifestFile));
-  });
-
-  testWidgets('预算内远端返回下发密码仍展示锁屏', (WidgetTester tester) async {
-    final db = track(AppDb(NativeDatabase.memory()));
-    final store = GatedStore()..gate = Completer<void>();
-    await tester.runAsync(() async {
-      await db.setSetting(AppDb.syncProtocolKey, 'webdav');
-      store.objects[SyncEngine.manifestFile] = Uint8List.fromList(utf8.encode(
-          jsonEncode({'appLock': PasswordLock.create('slow-pass', 5000).toJson()})));
-      SyncEngine.storeOverrideForTest = store;
-    });
-    AppDb? entered;
-    await tester.pumpWidget(MaterialApp(
-      theme: buildInkTheme(Brightness.dark),
-      home: LockGate(globalDb: db, onUnlocked: (d, s) => entered = d),
-    ));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('正在打开…'), findsOneWidget);
-    expect(entered, isNull);
-
-    await tester.runAsync(() async {
-      store.gate!.complete();
-      final deadline = DateTime.now().add(const Duration(seconds: 10));
-      while (find.text('onenote 已锁定').evaluate().isEmpty &&
-          DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-      }
-    });
-    expect(find.text('onenote 已锁定'), findsOneWidget);
-    expect(entered, isNull);
-  });
 }
