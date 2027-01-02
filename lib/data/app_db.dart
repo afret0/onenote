@@ -679,6 +679,11 @@ class AppDb extends _$AppDb {
         .write(NotesCompanion(syncModifiedAt: Value(clock())));
   }
 
+  Future<void> markNotebookSyncModified(String id) async {
+    await (update(notebooks)..where((t) => t.id.equals(id)))
+        .write(NotebooksCompanion(syncModifiedAt: Value(clock())));
+  }
+
   Future<void> rewriteVersionContent(
       String id, String content, String assetRefs) async {
     await (update(noteVersions)..where((t) => t.id.equals(id)))

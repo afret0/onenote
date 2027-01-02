@@ -848,6 +848,25 @@ class SyncEngine extends ChangeNotifier {
     return sameSegPayload(record, base);
   }
 
+  Future<bool> _keptRecordWon(SegRecord record) async {
+    if (record.table == AppDb.syncKindNote) {
+      final note = await db.findNote(record.id);
+      return note != null &&
+          note.updateAt == record.updatedAt &&
+          note.content == record.payload['content'];
+    }
+    if (record.table == AppDb.syncKindNotebook) {
+      final notebook = await db.findNotebook(record.id);
+      return notebook != null &&
+          sameSegPayload(record,
+              legacy.notebookRecord(notebook, '', await legacy.deviceName()));
+    }
+    return record.table == AppDb.syncKindAppLock ||
+        record.table == AppDb.syncKindPrivacy ||
+        record.table == AppDb.syncKindSearchScope ||
+        record.table == AppDb.syncKindSearchExclude;
+  }
+
   Future<void> _uploadBlobs(List<SegRecord> batch) async {
     final store = _store;
     final attachments = _attachments();
@@ -1017,9 +1036,11 @@ class SyncEngine extends ChangeNotifier {
           'updateAt': local.updateAt,
         },
       );
-      if (sameSegPayload(record, localRecord) ||
-          !record.winsOver(localRecord)) {
+      if (sameSegPayload(record, localRecord)) {
         await db.setSyncState(record.key, record.table, record.toJson());
+        return;
+      }
+      if (!record.winsOver(localRecord)) {
         return;
       }
     }
@@ -1068,7 +1089,6 @@ class SyncEngine extends ChangeNotifier {
         if (baseAt == null || local.updateAt > baseAt) {
           developer.log(
               'hit, 远端已删但本地基线后有改动按本地优先复活, noteId: ${record.id}, localUpdateAt: ${local.updateAt}, remoteDeletedAt: ${record.updatedAt}');
-          await db.setSyncState(record.key, record.table, record.toJson());
           return;
         }
         await db.applyRemoteHardDeleteNote(record.id);
@@ -1133,9 +1153,8 @@ class SyncEngine extends ChangeNotifier {
     }
     if (!localChanged) {
       if (!record.winsOver(localRecord)) {
-        await db.setSyncState(record.key, record.table, record.toJson());
         developer.log(
-            'skip, 远端笔记记录更旧不覆盖本地, noteId: ${record.id}, remoteUpdateAt: ${record.updatedAt}, localUpdateAt: ${localRecord.updatedAt}');
+            'skip, 远端笔记记录更旧不覆盖本地也不吸收进基线, noteId: ${record.id}, remoteUpdateAt: ${record.updatedAt}, localUpdateAt: ${localRecord.updatedAt}');
         return;
       }
       await _downloadAssets(assets);
@@ -1409,13 +1428,33 @@ class SyncEngine extends ChangeNotifier {
       rebuilt += gathered[entry.key]!.length;
     }
     final conflictsNow = await db.conflictNoteIds();
-    final kept = pending
-        .where((r) =>
-            !conflicts.contains(r.id) && !conflictsNow.contains(r.id))
-        .toList();
-    await _applyRecords(kept);
+    final kept = <SegRecord>[];
+    for (final record in pending) {
+      if (conflicts.contains(record.id) || conflictsNow.contains(record.id)) {
+        continue;
+      }
+      if (!record.deleted && await _matchesState(record)) {
+        continue;
+      }
+      kept.add(record);
+    }
     for (final record in kept) {
-      await db.removeSyncState(record.key);
+      final prior = await db.syncStateOf(record.key);
+      await _applyRecords([record]);
+      if (record.deleted || !await _keptRecordWon(record)) {
+        continue;
+      }
+      if (prior == null) {
+        await db.removeSyncState(record.key);
+      } else {
+        await db.setSyncState(record.key, record.table,
+            (jsonDecode(prior.baseJson) as Map).cast<String, dynamic>());
+      }
+      if (record.table == AppDb.syncKindNote) {
+        await db.markNoteSyncModified(record.id);
+      } else if (record.table == AppDb.syncKindNotebook) {
+        await db.markNotebookSyncModified(record.id);
+      }
     }
     await _importLegacyOnce(store);
     await _push(store: store);
