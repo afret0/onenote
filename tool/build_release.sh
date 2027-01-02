@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 root="$(pwd)"
 shift || true
 targets=("$@")
-if [ ${#targets[@]} -eq 0 ]; then targets=(mac apk web); fi
+full_run=0
+if [ ${#targets[@]} -eq 0 ]; then targets=(mac apk web); full_run=1; fi
 
 export PUB_HOSTED_URL=https://pub.flutter-io.cn
 export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
@@ -46,6 +47,24 @@ upload() {
   shasum -a 256 "$f" | awk '{print $1}' > "$f.sha256"
   curl -fsS -m 60 --noproxy '*' -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$base/$ver/$name.sha256"
   echo "uploaded $name + sha256"
+}
+
+prune_mirror() {
+  python3 - "$base" "$WD_USER" "$WD_PASS" <<'PY'
+import base64, json, re, sys, urllib.request
+base, user, pw = sys.argv[1:4]
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+auth = 'Basic ' + base64.b64encode(f'{user}:{pw}'.encode()).decode()
+def req(url, method='GET'):
+    return op.open(urllib.request.Request(url, method=method, headers={'Authorization': auth}), timeout=30)
+root = json.load(req(base + '/?json'))
+vers = [p['name'] for p in root.get('paths', [])
+        if p.get('path_type') == 'Dir' and re.fullmatch(r'\d+\.\d+\.\d+', p['name'])]
+vers.sort(key=lambda v: [int(x) for x in v.split('.')])
+for v in vers[:-2]:
+    req(f'{base}/{v}/', 'DELETE')
+    print('pruned mirror version', v)
+PY
 }
 
 for t in "${targets[@]}"; do
@@ -88,3 +107,9 @@ for t in "${targets[@]}"; do
       ;;
   esac
 done
+
+prune_mirror
+if [ "$full_run" = 1 ]; then
+  nohup bash "$root/tool/publish_github.sh" "$ver" >"$dist/publish_$ver.log" 2>&1 &
+  echo "GitHub release 异步发布中（不阻塞）: $dist/publish_$ver.log"
+fi

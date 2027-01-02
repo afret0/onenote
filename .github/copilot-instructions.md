@@ -40,7 +40,7 @@
 - **dmg + apk 一并出包（2026-11-26 用户拍板：dmg+apk 放 Downloads；.app 改装 /Applications 承担重启，见上条）**：每轮交付在已安装的 .app 之外还要产出 macOS dmg 与 Android apk，命名带版本号 `~/Downloads/onenote_<X.Y.Z>.dmg` / `~/Downloads/onenote_<X.Y.Z>.apk`，拷前 `rm -rf ~/Downloads/onenote*.dmg ~/Downloads/onenote*.apk` 删旧只留最新。dmg 用系统自带 hdiutil（不引入 create-dmg）：staging 目录放 `onenote.app` + `Applications` 符号链接，`hdiutil create -volname onenote -srcfolder <staging> -ov -format UDZO <dmg>`；apk 用 `flutter build apk --release --target-platform android-arm64`（与 CI 同参数，产物 `build/app/outputs/flutter-apk/app-release.apk`，走本机正式签名 keystore，见「检查更新与应用内安装」条），cp 时重命名带版本号。
 - **直接 kill 旧运行实例并把新包运行起来，不必询问**：`pgrep -x onenote` 拿 PID 逐个 `kill <PID>`（禁 pkill/killall），`open /Applications/onenote.app`，再 pgrep 确认新进程在跑。
 - 构建失败不递增版本号、不拷不跑，先报告失败原因。
-- **日常发版走本地构建（2027-01-02 用户拍板，取代 push 触发 CI）**：验证绿后 `tool/build_release.sh <X.Y.Z>` 本机构建 mac dmg/apk/web zip 并直传 WebDAV 镜像（updater 镜像优先）；CI 只剩 workflow_dispatch 应急（Windows 包只能 CI 出，日常暂停）。本机正式签名 keystore 在 `~/.config/onenote-release/`（key.properties 绝对路径引用），脚本硬校验证书 bdcb…51464。细则见 build_release.md 首条。
+- **日常发版走本地构建（2027-01-02 用户拍板，取代 push 触发 CI）**：验证绿后 `tool/build_release.sh <X.Y.Z>` 本机构建 mac dmg/apk/web zip 并直传 WebDAV 镜像（updater 镜像优先，镜像只保留最近 2 个版本）→ 后台异步 `tool/publish_github.sh` 发 GitHub release（保留最近 10 个，不阻塞收尾；2027-01-02 用户拍板「本地打包传 webdav 再异步传 github release」）。CI 只剩 workflow_dispatch 应急（Windows 包只能 CI 出，日常暂停）。本机正式签名 keystore 在 `~/.config/onenote-release/`（key.properties 绝对路径引用），脚本硬校验证书 bdcb…51464。细则见 build_release.md 首条。
 - 后台构建必须 `mode: async, detach: true`，否则用户发新消息时会被连带杀掉。
 - Android 卡住时先查 Gradle 守护进程和镜像，见 [build_release.md](../docs/rules/build_release.md)。`file_picker` 固定为内置 7.0.2，不升到 8 以上；`local_auth_android` 固定 2.3.0。
 
